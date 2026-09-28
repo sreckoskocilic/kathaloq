@@ -1,6 +1,6 @@
+use std::error::Error;
 use std::path::Path;
 
-use lofty::error::ErrorKind;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
@@ -34,7 +34,8 @@ pub fn extract_and_store_tags(
     let tagged_file = match Probe::open(file_path).and_then(|p| p.read()) {
         Ok(f) => f,
         Err(e) => {
-            if matches!(e.kind(), ErrorKind::Io(_)) {
+            if std::iter::successors(e.source(), |&s| s.source()).any(|s| s.is::<std::io::Error>())
+            {
                 return Ok(false);
             }
             insert_media_tags(

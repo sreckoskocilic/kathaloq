@@ -1,8 +1,8 @@
 [package]
 name = "kathaloq"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.90"
 license = "MIT"
 
 [lib]
@@ -20,7 +20,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 walkdir = "2"
 chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1", features = ["rt"] }
-lofty = "0.24"
+lofty = "0.25"
 unicode-normalization = "0.1.25"
 
 [profile.release]
