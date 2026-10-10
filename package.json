@@ -1,7 +1,7 @@
 {
   "name": "kathaloq",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -44,5 +44,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2.12.0",
     "@tauri-apps/plugin-dialog": "^2.8.0"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true
   }
 }

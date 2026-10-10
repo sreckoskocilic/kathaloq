@@ -158,15 +158,16 @@ pub async fn remove_file_entries(
     ids: Vec<i64>,
 ) -> Result<(), String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let mut conn = db.lock();
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let all_ids =
-            db::collect_descendant_ids(&tx, catalog_id, &ids).map_err(|e| e.to_string())?;
-        db::delete_file_entries_by_ids(&tx, catalog_id, &all_ids).map_err(|e| e.to_string())?;
-        db::recalc_catalog_stats(&tx, catalog_id).map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || remove_entries(&db, catalog_id, &ids))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(super) fn remove_entries(db: &Database, catalog_id: i64, ids: &[i64]) -> Result<(), String> {
+    let mut conn = db.lock();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let all_ids = db::collect_descendant_ids(&tx, catalog_id, ids).map_err(|e| e.to_string())?;
+    db::delete_file_entries_by_ids(&tx, catalog_id, &all_ids).map_err(|e| e.to_string())?;
+    db::recalc_catalog_stats(&tx, catalog_id).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }

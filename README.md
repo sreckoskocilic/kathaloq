@@ -10,7 +10,7 @@ Tauri 2 + Svelte 5 + Rust. Developed on macOS; the code is platform-agnostic and
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) 24 or 26
-- [Rust](https://www.rust-lang.org/tools/install) 1.85+ (edition 2024)
+- [Rust](https://www.rust-lang.org/tools/install) 1.90+ (edition 2024)
 - Tauri system dependencies: [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 macOS also needs `xcode-select --install`. Debian/Ubuntu:

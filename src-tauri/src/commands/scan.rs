@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use tauri::State;
@@ -25,21 +25,27 @@ pub async fn start_scan(
     let db = db.inner().clone();
     let scanned_at = Utc::now().to_rfc3339();
 
+    tokio::task::spawn_blocking(move || create_catalog(&db, &root, &name, &scanned_at))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(super) fn create_catalog(
+    db: &Database,
+    root: &Path,
+    name: &str,
+    scanned_at: &str,
+) -> Result<i64, String> {
+    let entries = walk_disk(root, WalkPolicy::SkipUnreadable)?;
     let root_str = root.to_string_lossy().to_string();
 
-    tokio::task::spawn_blocking(move || {
-        let entries = walk_disk(&root, WalkPolicy::SkipUnreadable)?;
-
-        let mut conn = db.lock();
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let catalog_id =
-            db::insert_catalog(&tx, &name, &root_str, &scanned_at).map_err(|e| e.to_string())?;
-        index_entries(&tx, catalog_id, &entries)?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(catalog_id)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let mut conn = db.lock();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let catalog_id =
+        db::insert_catalog(&tx, name, &root_str, scanned_at).map_err(|e| e.to_string())?;
+    index_entries(&tx, catalog_id, &entries)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(catalog_id)
 }
 
 #[tauri::command]
@@ -81,16 +87,18 @@ pub async fn apply_catalog_update(
 ) -> Result<UpdatePreview, String> {
     let db = db.inner().clone();
 
-    tokio::task::spawn_blocking(move || {
-        let root = catalog_root(&db, catalog_id)?;
-        let entries = walk_disk(&root, WalkPolicy::Strict)?;
+    tokio::task::spawn_blocking(move || update_catalog(&db, catalog_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
 
-        let mut conn = db.lock();
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let result = apply_update_entries(&tx, catalog_id, &entries)?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(result)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub(super) fn update_catalog(db: &Database, catalog_id: i64) -> Result<UpdatePreview, String> {
+    let root = catalog_root(db, catalog_id)?;
+    let entries = walk_disk(&root, WalkPolicy::Strict)?;
+
+    let mut conn = db.lock();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let result = apply_update_entries(&tx, catalog_id, &entries)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
 }
