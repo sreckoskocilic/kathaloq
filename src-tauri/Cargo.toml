@@ -1,8 +1,8 @@
 [package]
 name = "kathaloq"
-version = "2.0.2"
+version = "2.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.99"
 license = "MIT"
 
 [lib]
