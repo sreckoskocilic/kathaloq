@@ -150,9 +150,9 @@
       <div class="info-rows">
         <div class="info-row">
           <span class="info-label">Kind</span>
-          <span class="info-value"
-            >{entry.is_dir ? "Folder" : (entry.extension?.toUpperCase() ?? "File")}</span
-          >
+          <span class="info-value">
+            {entry.is_dir ? "Folder" : (entry.extension?.toUpperCase() ?? "File")}
+          </span>
         </div>
         <div class="info-row">
           <span class="info-label">Path</span>
@@ -255,13 +255,9 @@
           {#if tags?.channels}
             <div class="info-row">
               <span class="info-label">Channels</span>
-              <span class="info-value"
-                >{tags?.channels === 1
-                  ? "Mono"
-                  : tags?.channels === 2
-                    ? "Stereo"
-                    : tags?.channels}</span
-              >
+              <span class="info-value">
+                {tags?.channels === 1 ? "Mono" : tags?.channels === 2 ? "Stereo" : tags?.channels}
+              </span>
             </div>
           {/if}
         {/if}

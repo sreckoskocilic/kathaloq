@@ -106,15 +106,15 @@
         </div>
         <div class="stat-row">
           <span class="stat-label">Deleted files:</span>
-          <span class="stat-value" class:has-change={preview.deleted_files > 0}
-            >{preview.deleted_files}</span
-          >
+          <span class="stat-value" class:has-change={preview.deleted_files > 0}>
+            {preview.deleted_files}
+          </span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Deleted folders:</span>
-          <span class="stat-value" class:has-change={preview.deleted_folders > 0}
-            >{preview.deleted_folders}</span
-          >
+          <span class="stat-value" class:has-change={preview.deleted_folders > 0}>
+            {preview.deleted_folders}
+          </span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Unchanged:</span>
@@ -160,8 +160,9 @@
           <span
             class="stat-value"
             class:has-change={result.deleted_files + result.deleted_folders > 0}
-            >{result.deleted_files + result.deleted_folders}</span
           >
+            {result.deleted_files + result.deleted_folders}
+          </span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Unchanged:</span>

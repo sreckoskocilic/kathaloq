@@ -21,9 +21,9 @@
           />
         </svg>
         <span class="message">{notice.message}</span>
-        <button class="close" on:click={() => dismissNotice(notice.id)} aria-label="Dismiss"
-          >×</button
-        >
+        <button class="close" on:click={() => dismissNotice(notice.id)} aria-label="Dismiss">
+          ×
+        </button>
       </div>
     {/each}
   </div>

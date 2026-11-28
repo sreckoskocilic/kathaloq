@@ -21,6 +21,10 @@ updates:
     ignore:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+      # Tauri 2.13 needs a newer gtk than tauri-plugin-dialog allows; keep npm and
+      # crates on 2.12 together until the plugin catches up.
+      - dependency-name: "@tauri-apps/*"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: cargo
     directory: /src-tauri

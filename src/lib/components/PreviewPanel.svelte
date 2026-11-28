@@ -117,9 +117,9 @@
       </div>
 
       <h3 class="preview-name">{entry.name}</h3>
-      <span class="preview-type"
-        >{entry.is_dir ? "Folder" : (entry.extension?.toUpperCase() ?? "File")}</span
-      >
+      <span class="preview-type">
+        {entry.is_dir ? "Folder" : (entry.extension?.toUpperCase() ?? "File")}
+      </span>
 
       <div class="info-section">
         <div class="info-row">
@@ -228,13 +228,13 @@
           {#if tags?.channels}
             <div class="info-row">
               <span class="info-label">Channels</span>
-              <span class="info-value"
-                >{tags?.channels === 1
+              <span class="info-value">
+                {tags?.channels === 1
                   ? "Mono"
                   : tags?.channels === 2
                     ? "Stereo"
-                    : String(tags?.channels)}</span
-              >
+                    : String(tags?.channels)}
+              </span>
             </div>
           {/if}
         </div>
