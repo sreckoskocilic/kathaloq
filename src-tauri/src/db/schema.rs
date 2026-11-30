@@ -64,6 +64,7 @@ pub fn run_migrations(conn: &Connection) -> rusqlite::Result<()> {
     convert_text_dates(conn)?;
     backfill_name_lower(conn)?;
     backfill_dir_size(conn)?;
+    add_video_columns(conn)?;
 
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_entries_name_lower ON file_entries(name_lower);",
@@ -93,6 +94,20 @@ fn convert_text_dates(conn: &Connection) -> rusqlite::Result<()> {
     };
     to_secs("catalogs", "scanned_at", "INTEGER NOT NULL DEFAULT 0", "0")?;
     to_secs("file_entries", "modified", "INTEGER", "NULL")
+}
+
+fn add_video_columns(conn: &Connection) -> rusqlite::Result<()> {
+    if column_type(conn, "media_tags", "fps")?.is_some() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE media_tags ADD COLUMN video_codec TEXT;
+         ALTER TABLE media_tags ADD COLUMN fps REAL;
+         -- Tags from the old in-process reader are dropped so the next sync re-reads them via ffprobe.
+         DELETE FROM media_tags;",
+    )?;
+    tx.commit()
 }
 
 fn backfill_dir_size(conn: &Connection) -> rusqlite::Result<()> {

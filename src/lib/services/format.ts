@@ -30,8 +30,37 @@ export function hasMediaInfo(tags: MediaTags | null | undefined): boolean {
     tags.album != null ||
     tags.genre != null ||
     tags.year != null ||
-    tags.track_number != null
+    tags.track_number != null ||
+    tags.video_codec != null ||
+    tags.fps != null
   );
+}
+
+const CODEC_NAMES: Record<string, string> = {
+  h264: "H.264",
+  hevc: "HEVC (H.265)",
+  av1: "AV1",
+  vp8: "VP8",
+  vp9: "VP9",
+  mpeg4: "MPEG-4",
+  mpeg2video: "MPEG-2",
+  mpeg1video: "MPEG-1",
+  msmpeg4v3: "MPEG-4 (MS)",
+  wmv1: "WMV 7",
+  wmv2: "WMV 8",
+  wmv3: "WMV 9",
+  vc1: "VC-1",
+  prores: "ProRes",
+  mjpeg: "Motion JPEG",
+  flv1: "Sorenson Spark",
+};
+
+export function formatCodec(codec: string): string {
+  return CODEC_NAMES[codec] ?? codec.toUpperCase();
+}
+
+export function formatFps(fps: number): string {
+  return String(Number(fps.toFixed(3)));
 }
 
 export function formatDate(secs: number | null): string {

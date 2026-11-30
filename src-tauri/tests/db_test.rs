@@ -89,16 +89,20 @@ fn test_media_tags_crud() {
     kathaloq_lib::db::insert_media_tags(
         &conn,
         entry_id,
-        Some(180.5),
-        Some(320),
-        Some(44100),
-        Some(2),
-        Some("Test Song"),
-        Some("Test Artist"),
-        Some("Test Album"),
-        Some("Rock"),
-        Some(2024),
-        Some(1),
+        &kathaloq_lib::db::MediaInfo {
+            duration_secs: Some(180.5),
+            bitrate: Some(320),
+            sample_rate: Some(44100),
+            channels: Some(2),
+            title: Some("Test Song".into()),
+            artist: Some("Test Artist".into()),
+            album: Some("Test Album".into()),
+            genre: Some("Rock".into()),
+            year: Some(2024),
+            track_number: Some(1),
+            video_codec: Some("h264".into()),
+            fps: Some(25.0),
+        },
     )
     .unwrap();
 
@@ -115,6 +119,8 @@ fn test_media_tags_crud() {
     assert_eq!(tags.bitrate, Some(320));
     assert_eq!(tags.sample_rate, Some(44100));
     assert_eq!(tags.channels, Some(2));
+    assert_eq!(tags.video_codec.as_deref(), Some("h264"));
+    assert_eq!(tags.fps, Some(25.0));
 }
 
 #[test]
@@ -140,16 +146,11 @@ fn test_media_tags_cascade_on_file_delete() {
     kathaloq_lib::db::insert_media_tags(
         &conn,
         entry_id,
-        Some(180.0),
-        Some(320),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
+        &kathaloq_lib::db::MediaInfo {
+            duration_secs: Some(180.0),
+            bitrate: Some(320),
+            ..Default::default()
+        },
     )
     .unwrap();
 

@@ -1,12 +1,13 @@
-use std::error::Error;
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 
-use lofty::file::{AudioFile, TaggedFileExt};
-use lofty::probe::Probe;
-use lofty::tag::Accessor;
 use rusqlite::Connection;
+use serde::Deserialize;
 
-use crate::db::insert_media_tags;
+use crate::db::{MediaInfo, insert_media_tags};
 
 // Single source of truth for the media-filter extension sets. The audio/video
 // filters (db::get_children_filtered) and tag extraction (is_media_file) share
@@ -26,90 +27,173 @@ pub fn is_media_file(extension: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+// A Finder-launched app does not inherit the shell PATH, so Homebrew's dirs are searched too.
+const FFPROBE_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
+
+fn ffprobe() -> Option<&'static Path> {
+    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let path_dirs = std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+                .unwrap_or_default();
+            path_dirs
+                .into_iter()
+                .chain(FFPROBE_DIRS.iter().map(PathBuf::from))
+                .map(|dir| dir.join("ffprobe"))
+                .find(|candidate| candidate.is_file())
+        })
+        .as_deref()
+}
+
+#[derive(Deserialize)]
+struct Probe {
+    #[serde(default)]
+    format: ProbeFormat,
+    #[serde(default)]
+    streams: Vec<ProbeStream>,
+}
+
+#[derive(Deserialize, Default)]
+struct ProbeFormat {
+    duration: Option<String>,
+    bit_rate: Option<String>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct ProbeStream {
+    codec_type: Option<String>,
+    codec_name: Option<String>,
+    sample_rate: Option<String>,
+    channels: Option<u8>,
+    avg_frame_rate: Option<String>,
+    r_frame_rate: Option<String>,
+    #[serde(default)]
+    disposition: HashMap<String, i64>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
+}
+
+fn frame_rate(rate: Option<&str>) -> Option<f64> {
+    let (num, den) = rate?.split_once('/')?;
+    let (num, den): (f64, f64) = (num.parse().ok()?, den.parse().ok()?);
+    (num > 0.0 && den > 0.0).then(|| num / den)
+}
+
+fn leading_number(value: &str) -> Option<u32> {
+    let digits: String = value
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
+}
+
+pub(crate) fn parse_probe(json: &str) -> Option<MediaInfo> {
+    let probe: Probe = serde_json::from_str(json).ok()?;
+    let duration_secs = probe
+        .format
+        .duration
+        .as_deref()
+        .and_then(|d| d.parse::<f64>().ok())
+        .filter(|d| *d > 0.0);
+    let bitrate = probe
+        .format
+        .bit_rate
+        .as_deref()
+        .and_then(|b| b.parse::<u64>().ok())
+        .and_then(|b| u32::try_from((b + 500) / 1000).ok());
+
+    let is = |s: &&ProbeStream, kind: &str| s.codec_type.as_deref() == Some(kind);
+    let video = probe
+        .streams
+        .iter()
+        .find(|s| is(s, "video") && s.disposition.get("attached_pic") != Some(&1));
+
+    if let Some(video) = video {
+        return Some(MediaInfo {
+            duration_secs,
+            bitrate,
+            video_codec: video.codec_name.clone(),
+            fps: frame_rate(video.avg_frame_rate.as_deref())
+                .or_else(|| frame_rate(video.r_frame_rate.as_deref())),
+            ..Default::default()
+        });
+    }
+
+    let audio = probe.streams.iter().find(|s| is(s, "audio"))?;
+    let mut tags: HashMap<String, String> = HashMap::new();
+    for (key, value) in audio.tags.iter().chain(&probe.format.tags) {
+        tags.insert(key.to_lowercase(), value.trim().to_string());
+    }
+    let tag = |key: &str| tags.get(key).filter(|v| !v.is_empty()).cloned();
+
+    Some(MediaInfo {
+        duration_secs,
+        bitrate,
+        sample_rate: audio.sample_rate.as_deref().and_then(|r| r.parse().ok()),
+        channels: audio.channels,
+        title: tag("title"),
+        artist: tag("artist").or_else(|| tag("album_artist")),
+        album: tag("album"),
+        genre: tag("genre"),
+        year: tag("date")
+            .or_else(|| tag("year"))
+            .as_deref()
+            .and_then(leading_number),
+        track_number: tag("track").as_deref().and_then(leading_number),
+        ..Default::default()
+    })
+}
+
+fn readable(path: &Path) -> bool {
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut [0u8; 1]))
+        .is_ok()
+}
+
 pub fn extract_and_store_tags(
     conn: &Connection,
     file_entry_id: i64,
     file_path: &Path,
 ) -> Result<bool, String> {
-    let tagged_file = match Probe::open(file_path).and_then(|p| p.read()) {
-        Ok(f) => f,
-        Err(e) => {
-            if std::iter::successors(e.source(), |&s| s.source()).any(|s| s.is::<std::io::Error>())
-            {
-                return Ok(false);
-            }
-            insert_media_tags(
-                conn,
-                file_entry_id,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-            .map_err(|e| e.to_string())?;
-            return Ok(false);
-        }
+    let Some(ffprobe) = ffprobe() else {
+        return Ok(false);
+    };
+    if !readable(file_path) {
+        return Ok(false);
+    }
+    let Ok(output) = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(file_path)
+        .output()
+    else {
+        return Ok(false);
     };
 
-    let props = tagged_file.properties();
-    let duration_secs = {
-        let d = props.duration();
-        let secs = d.as_secs_f64();
-        if secs > 0.0 { Some(secs) } else { None }
-    };
-    let bitrate = props.audio_bitrate();
-    let sample_rate = props.sample_rate();
-    let channels = props.channels();
-
-    let mut title: Option<String> = None;
-    let mut artist: Option<String> = None;
-    let mut album: Option<String> = None;
-    let mut genre: Option<String> = None;
-    let mut year: Option<u32> = None;
-    let mut track_number: Option<u32> = None;
-
-    if let Some(tag) = tagged_file
-        .primary_tag()
-        .or_else(|| tagged_file.first_tag())
-    {
-        title = tag.title().map(|s| s.to_string());
-        artist = tag.artist().map(|s| s.to_string());
-        album = tag.album().map(|s| s.to_string());
-        genre = tag.genre().map(|s| s.to_string());
-        year = tag.date().map(|d| u32::from(d.year));
-        track_number = tag.track();
-    }
-
-    match insert_media_tags(
-        conn,
-        file_entry_id,
-        duration_secs,
-        bitrate,
-        sample_rate,
-        channels,
-        title.as_deref(),
-        artist.as_deref(),
-        album.as_deref(),
-        genre.as_deref(),
-        year,
-        track_number,
-    ) {
-        Ok(_) => Ok(true),
-        Err(e) => Err(format!(
-            "failed to insert media tags for {file_path:?}: {e}"
-        )),
-    }
+    let info = output
+        .status
+        .success()
+        .then(|| parse_probe(&String::from_utf8_lossy(&output.stdout)))
+        .flatten();
+    let stored = info.is_some();
+    insert_media_tags(conn, file_entry_id, &info.unwrap_or_default())
+        .map_err(|e| format!("failed to insert media tags for {file_path:?}: {e}"))?;
+    Ok(stored)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_and_store_tags, is_media_file};
+    use super::{extract_and_store_tags, is_media_file, parse_probe};
     use crate::db::{get_media_tags, insert_catalog, insert_file_entry, run_migrations};
     use rusqlite::Connection;
     use std::path::PathBuf;
@@ -129,6 +213,66 @@ mod tests {
         assert!(!is_media_file(Some("txt")));
         assert!(!is_media_file(Some("")));
         assert!(!is_media_file(None));
+    }
+
+    const MKV_PROBE: &str = r#"{
+        "streams": [
+            {"codec_type": "video", "codec_name": "hevc", "avg_frame_rate": "24000/1001",
+             "r_frame_rate": "24000/1001", "disposition": {"attached_pic": 0}},
+            {"codec_type": "audio", "codec_name": "ac3", "sample_rate": "48000", "channels": 6,
+             "avg_frame_rate": "0/0"}
+        ],
+        "format": {"duration": "2730.353000", "bit_rate": "1650520",
+                   "tags": {"title": "DS9 S02E03 The Siege  [1080p x265 10bit Joy][UTR]"}}
+    }"#;
+
+    const MP3_PROBE: &str = r#"{
+        "streams": [
+            {"codec_type": "audio", "codec_name": "mp3", "sample_rate": "44100", "channels": 2},
+            {"codec_type": "video", "codec_name": "mjpeg", "avg_frame_rate": "90000/1",
+             "disposition": {"attached_pic": 1}}
+        ],
+        "format": {"duration": "215.4", "bit_rate": "320000",
+                   "tags": {"TITLE": "Song", "artist": "Band", "album": "LP", "genre": "Rock",
+                            "date": "2004-05-01", "track": "3/12"}}
+    }"#;
+
+    #[test]
+    fn a_video_keeps_only_duration_bitrate_codec_and_fps() {
+        let info = parse_probe(MKV_PROBE).unwrap();
+        assert_eq!(info.duration_secs, Some(2730.353));
+        assert_eq!(info.bitrate, Some(1651));
+        assert_eq!(info.video_codec.as_deref(), Some("hevc"));
+        assert!((info.fps.unwrap() - 23.976).abs() < 0.001);
+        assert_eq!(
+            (info.title, info.sample_rate, info.channels),
+            (None, None, None),
+            "title, sample rate and channels are not shown for video"
+        );
+    }
+
+    #[test]
+    fn music_reads_tags_and_ignores_cover_art_as_video() {
+        let info = parse_probe(MP3_PROBE).unwrap();
+        assert_eq!(info.video_codec, None, "embedded cover art is not a video");
+        assert_eq!(info.fps, None);
+        assert_eq!(info.sample_rate, Some(44100));
+        assert_eq!(info.channels, Some(2));
+        assert_eq!(info.bitrate, Some(320));
+        assert_eq!(
+            info.title.as_deref(),
+            Some("Song"),
+            "tag keys are case-insensitive"
+        );
+        assert_eq!(info.artist.as_deref(), Some("Band"));
+        assert_eq!(info.year, Some(2004));
+        assert_eq!(info.track_number, Some(3));
+    }
+
+    #[test]
+    fn output_without_media_streams_is_not_media() {
+        assert!(parse_probe(r#"{"streams": [], "format": {}}"#).is_none());
+        assert!(parse_probe("not json").is_none());
     }
 
     struct TempFile {
@@ -201,10 +345,41 @@ mod tests {
         assert!(stored, "a parseable file reports that it stored tags");
 
         let tags = get_media_tags(&c, id).unwrap().expect("a row was written");
+        assert_eq!(tags.video_codec, None);
         assert_eq!(tags.sample_rate, Some(44100));
         assert_eq!(tags.channels, Some(2));
         let secs = tags.duration_secs.expect("duration was read");
         assert!((secs - 0.1).abs() < 0.01, "0.1s of frames, got {secs}");
+    }
+
+    #[test]
+    fn a_real_video_is_read_through_ffprobe() {
+        let ffmpeg = super::ffprobe()
+            .expect("ffprobe must be installed")
+            .with_file_name("ffmpeg");
+        let file = TempFile::new("clip.mkv", b"");
+        let made = std::process::Command::new(ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=64x48:rate=25",
+            ])
+            .args(["-t", "1", "-c:v", "mpeg4"])
+            .arg(&file.path)
+            .status()
+            .expect("ffmpeg must be installed next to ffprobe");
+        assert!(made.success());
+        let (c, id) = db_with_file("mkv");
+
+        assert!(extract_and_store_tags(&c, id, &file.path).unwrap());
+        let tags = get_media_tags(&c, id).unwrap().unwrap();
+        assert_eq!(tags.video_codec.as_deref(), Some("mpeg4"));
+        assert_eq!(tags.fps, Some(25.0));
+        assert!((tags.duration_secs.unwrap() - 1.0).abs() < 0.1);
     }
 
     #[test]

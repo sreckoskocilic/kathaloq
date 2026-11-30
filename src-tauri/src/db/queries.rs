@@ -445,58 +445,79 @@ pub fn get_bulk_stats(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct MediaInfo {
+    pub duration_secs: Option<f64>,
+    pub bitrate: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u8>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u32>,
+    pub track_number: Option<u32>,
+    pub video_codec: Option<String>,
+    pub fps: Option<f64>,
+}
+
 pub fn insert_media_tags(
     conn: &Connection,
     file_entry_id: i64,
-    duration_secs: Option<f64>,
-    bitrate: Option<u32>,
-    sample_rate: Option<u32>,
-    channels: Option<u8>,
-    title: Option<&str>,
-    artist: Option<&str>,
-    album: Option<&str>,
-    genre: Option<&str>,
-    year: Option<u32>,
-    track_number: Option<u32>,
+    info: &MediaInfo,
 ) -> rusqlite::Result<i64> {
     conn.prepare_cached(
-        "INSERT OR REPLACE INTO media_tags (file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT OR REPLACE INTO media_tags (file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number, video_codec, fps)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?
-    .execute(params![file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number])?;
+    .execute(params![
+        file_entry_id,
+        info.duration_secs,
+        info.bitrate,
+        info.sample_rate,
+        info.channels,
+        info.title,
+        info.artist,
+        info.album,
+        info.genre,
+        info.year,
+        info.track_number,
+        info.video_codec,
+        info.fps,
+    ])?;
     Ok(conn.last_insert_rowid())
+}
+
+const MEDIA_TAG_COLUMNS: &str = "id, file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number, video_codec, fps";
+
+fn map_media_tags(row: &rusqlite::Row) -> rusqlite::Result<MediaTags> {
+    Ok(MediaTags {
+        id: row.get(0)?,
+        file_entry_id: row.get(1)?,
+        duration_secs: row.get(2)?,
+        bitrate: row.get(3)?,
+        sample_rate: row.get(4)?,
+        channels: row.get(5)?,
+        title: row.get(6)?,
+        artist: row.get(7)?,
+        album: row.get(8)?,
+        genre: row.get(9)?,
+        year: row.get(10)?,
+        track_number: row.get(11)?,
+        video_codec: row.get(12)?,
+        fps: row.get(13)?,
+    })
 }
 
 pub fn get_media_tags(
     conn: &Connection,
     file_entry_id: i64,
 ) -> rusqlite::Result<Option<MediaTags>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number
-         FROM media_tags WHERE file_entry_id = ?1",
-    )?;
-    let mut rows = stmt.query_map(params![file_entry_id], |row| {
-        Ok(MediaTags {
-            id: row.get(0)?,
-            file_entry_id: row.get(1)?,
-            duration_secs: row.get(2)?,
-            bitrate: row.get(3)?,
-            sample_rate: row.get(4)?,
-            channels: row.get(5)?,
-            title: row.get(6)?,
-            artist: row.get(7)?,
-            album: row.get(8)?,
-            genre: row.get(9)?,
-            year: row.get(10)?,
-            track_number: row.get(11)?,
-        })
-    })?;
-    match rows.next() {
-        Some(Ok(tags)) => Ok(Some(tags)),
-        Some(Err(e)) => Err(e),
-        None => Ok(None),
-    }
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {MEDIA_TAG_COLUMNS} FROM media_tags WHERE file_entry_id = ?1"
+    ))?;
+    let mut rows = stmt.query_map(params![file_entry_id], map_media_tags)?;
+    rows.next().transpose()
 }
 
 pub fn get_media_tags_bulk(
@@ -506,26 +527,10 @@ pub fn get_media_tags_bulk(
     if file_entry_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut stmt = conn.prepare(
-        "SELECT id, file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number
-         FROM media_tags WHERE file_entry_id IN (SELECT value FROM json_each(?1))",
-    )?;
-    let rows = stmt.query_map(params![id_json(file_entry_ids)], |row| {
-        Ok(MediaTags {
-            id: row.get(0)?,
-            file_entry_id: row.get(1)?,
-            duration_secs: row.get(2)?,
-            bitrate: row.get(3)?,
-            sample_rate: row.get(4)?,
-            channels: row.get(5)?,
-            title: row.get(6)?,
-            artist: row.get(7)?,
-            album: row.get(8)?,
-            genre: row.get(9)?,
-            year: row.get(10)?,
-            track_number: row.get(11)?,
-        })
-    })?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {MEDIA_TAG_COLUMNS} FROM media_tags WHERE file_entry_id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    let rows = stmt.query_map(params![id_json(file_entry_ids)], map_media_tags)?;
     rows.collect()
 }
 
@@ -1165,16 +1170,10 @@ mod tests {
         insert_media_tags(
             &c,
             f,
-            Some(1.0),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
+            &MediaInfo {
+                duration_secs: Some(1.0),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -1207,16 +1206,15 @@ mod tests {
         insert_media_tags(
             &c,
             f,
-            Some(123.5),
-            Some(320),
-            Some(44100),
-            Some(2),
-            Some("Title"),
-            Some("Artist"),
-            Some("Album"),
-            Some("Genre"),
-            Some(2020),
-            Some(3),
+            &MediaInfo {
+                duration_secs: Some(123.5),
+                bitrate: Some(320),
+                title: Some("Title".into()),
+                track_number: Some(3),
+                video_codec: Some("hevc".into()),
+                fps: Some(23.976),
+                ..Default::default()
+            },
         )
         .unwrap();
 
@@ -1225,6 +1223,8 @@ mod tests {
         assert_eq!(tags.bitrate, Some(320));
         assert_eq!(tags.title.as_deref(), Some("Title"));
         assert_eq!(tags.track_number, Some(3));
+        assert_eq!(tags.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(tags.fps, Some(23.976));
 
         // Missing file -> None; bulk skips missing ids.
         assert!(get_media_tags(&c, 99999).unwrap().is_none());

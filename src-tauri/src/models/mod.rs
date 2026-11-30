@@ -43,6 +43,8 @@ pub struct MediaTags {
     pub genre: Option<String>,
     pub year: Option<u32>,
     pub track_number: Option<u32>,
+    pub video_codec: Option<String>,
+    pub fps: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

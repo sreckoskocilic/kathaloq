@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatSize, formatDate, getFileColor } from "./format";
+import { formatSize, formatDate, formatCodec, formatFps, getFileColor } from "./format";
 
 describe("formatSize", () => {
   it("distinguishes an empty file from a missing value", () => {
@@ -69,5 +69,18 @@ describe("getFileColor", () => {
 
   it("returns default for null extension", () => {
     expect(getFileColor(null, false)).toBe("var(--file-default)");
+  });
+});
+
+describe("video fields", () => {
+  it("names common codecs and falls back to the raw name", () => {
+    expect(formatCodec("hevc")).toBe("HEVC (H.265)");
+    expect(formatCodec("mpeg4")).toBe("MPEG-4");
+    expect(formatCodec("theora")).toBe("THEORA");
+  });
+
+  it("shows fps without trailing zeros", () => {
+    expect(formatFps(24000 / 1001)).toBe("23.976");
+    expect(formatFps(25)).toBe("25");
   });
 });

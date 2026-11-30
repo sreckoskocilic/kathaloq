@@ -55,6 +55,8 @@ export interface MediaTags {
   genre: string | null;
   year: number | null;
   track_number: number | null;
+  video_codec: string | null;
+  fps: number | null;
 }
 
 export interface FolderStats {

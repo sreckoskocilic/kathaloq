@@ -5,6 +5,8 @@
     formatDate,
     formatDuration,
     formatBitrate,
+    formatCodec,
+    formatFps,
     formatSampleRate,
     getFileColor,
     hasMediaInfo,
@@ -218,6 +220,18 @@
             <div class="info-row">
               <span class="info-label">Bitrate</span>
               <span class="info-value">{formatBitrate(tags?.bitrate)}</span>
+            </div>
+          {/if}
+          {#if tags?.video_codec}
+            <div class="info-row">
+              <span class="info-label">Video format</span>
+              <span class="info-value">{formatCodec(tags?.video_codec)}</span>
+            </div>
+          {/if}
+          {#if tags?.fps}
+            <div class="info-row">
+              <span class="info-label">FPS</span>
+              <span class="info-value">{formatFps(tags?.fps)}</span>
             </div>
           {/if}
           {#if tags?.sample_rate}
