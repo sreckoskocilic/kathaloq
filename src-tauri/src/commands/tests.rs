@@ -66,7 +66,9 @@ fn a_new_catalog_holds_the_drive_tree_and_its_totals() {
     write(&drive.path, "Music/a.mp3", b"aaaa");
     write(&drive.path, "notes.txt", b"nn");
 
-    let id = create_catalog(&database, &drive.path, "Drive", "2026-01-01T00:00:00Z").unwrap();
+    let id = create_catalog(&database, &drive.path, "Drive", 1_767_225_600)
+        .unwrap()
+        .catalog_id;
 
     let all = catalogs(&database);
     assert_eq!(all.len(), 1);
@@ -77,6 +79,11 @@ fn a_new_catalog_holds_the_drive_tree_and_its_totals() {
         entry_names(&database, id),
         ["Music", "Music/a.mp3", "notes.txt"]
     );
+    let root = database
+        .with_read_conn(|c| db::get_children(c, id, None))
+        .unwrap();
+    let music = root.iter().find(|e| e.name == "Music").unwrap();
+    assert_eq!(music.size, 4, "folder size is filled in by the first scan");
 }
 
 #[test]
@@ -93,7 +100,7 @@ fn a_scan_that_fails_midway_leaves_no_half_written_catalog() {
         })
         .unwrap();
 
-    let err = create_catalog(&database, &drive.path, "Drive", "2026-01-01T00:00:00Z").unwrap_err();
+    let err = create_catalog(&database, &drive.path, "Drive", 1_767_225_600).unwrap_err();
 
     assert!(err.contains("disk hiccup"), "got: {err}");
     assert!(
@@ -112,7 +119,9 @@ fn removing_a_folder_drops_its_contents_and_updates_the_totals() {
     write(&drive.path, "Old/one.mp3", b"1111");
     write(&drive.path, "Old/Deep/two.mp3", b"22");
     write(&drive.path, "keep.txt", b"k");
-    let id = create_catalog(&database, &drive.path, "Drive", "2026-01-01T00:00:00Z").unwrap();
+    let id = create_catalog(&database, &drive.path, "Drive", 1_767_225_600)
+        .unwrap()
+        .catalog_id;
     let old = database
         .with_read_conn(|c| db::get_all_entries(c, id))
         .unwrap()
@@ -132,7 +141,9 @@ fn removing_a_folder_drops_its_contents_and_updates_the_totals() {
 fn updating_with_the_drive_unplugged_refuses_and_keeps_the_catalog() {
     let (drive, _app, database) = setup("unplugged");
     write(&drive.path, "Music/a.mp3", b"aaaa");
-    let id = create_catalog(&database, &drive.path, "Drive", "2026-01-01T00:00:00Z").unwrap();
+    let id = create_catalog(&database, &drive.path, "Drive", 1_767_225_600)
+        .unwrap()
+        .catalog_id;
     let before = entry_names(&database, id);
 
     std::fs::remove_dir_all(&drive.path).unwrap();
@@ -147,7 +158,9 @@ fn updating_with_the_drive_unplugged_refuses_and_keeps_the_catalog() {
 fn updating_picks_up_changes_on_the_drive() {
     let (drive, _app, database) = setup("update");
     write(&drive.path, "a.txt", b"a");
-    let id = create_catalog(&database, &drive.path, "Drive", "2026-01-01T00:00:00Z").unwrap();
+    let id = create_catalog(&database, &drive.path, "Drive", 1_767_225_600)
+        .unwrap()
+        .catalog_id;
 
     write(&drive.path, "b.txt", b"bbb");
     let result = update_catalog(&database, id).unwrap();
@@ -157,8 +170,5 @@ fn updating_picks_up_changes_on_the_drive() {
     let catalog = &catalogs(&database)[0];
     assert_eq!(catalog.total_files, 2);
     assert_eq!(catalog.total_size, 4);
-    assert_ne!(
-        catalog.scanned_at, "2026-01-01T00:00:00Z",
-        "scan date moves"
-    );
+    assert_ne!(catalog.scanned_at, 1_767_225_600, "scan date moves");
 }

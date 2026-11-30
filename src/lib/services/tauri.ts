@@ -5,12 +5,13 @@ import type {
   FileEntry,
   FolderStats,
   MediaTags,
+  ScanResult,
   SearchResult,
   UpdatePreview,
 } from "../types";
 
-export async function startScan(path: string, name: string): Promise<number> {
-  return invoke<number>("start_scan", { path, name });
+export async function startScan(path: string, name: string): Promise<ScanResult> {
+  return invoke<ScanResult>("start_scan", { path, name });
 }
 
 export async function listCatalogs(): Promise<Catalog[]> {

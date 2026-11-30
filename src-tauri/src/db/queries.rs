@@ -42,7 +42,7 @@ pub fn insert_catalog(
     conn: &Connection,
     name: &str,
     root_path: &str,
-    scanned_at: &str,
+    scanned_at: i64,
 ) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO catalogs (name, root_path, scanned_at) VALUES (?1, ?2, ?3)",
@@ -95,7 +95,7 @@ pub fn insert_file_entry(
     path: &str,
     is_dir: bool,
     size: u64,
-    modified: Option<&str>,
+    modified: Option<i64>,
     extension: Option<&str>,
 ) -> rusqlite::Result<i64> {
     // Cached stmt: per-file scan hot path, skip re-parsing the INSERT each file.
@@ -269,42 +269,56 @@ pub fn recalc_catalog_stats(conn: &Connection, catalog_id: i64) -> rusqlite::Res
 }
 
 pub fn recalc_dir_sizes(conn: &Connection, catalog_id: i64) -> rusqlite::Result<()> {
-    let rows: Vec<(i64, Option<i64>, bool, u64)> = conn
-        .prepare("SELECT id, parent_id, is_dir, size FROM file_entries WHERE catalog_id = ?1")?
+    struct Row {
+        id: i64,
+        parent: Option<i64>,
+        is_dir: bool,
+        size: u64,
+        stored: Option<i64>,
+    }
+    let rows: Vec<Row> = conn
+        .prepare(
+            "SELECT id, parent_id, is_dir, size, dir_size FROM file_entries WHERE catalog_id = ?1",
+        )?
         .query_map(params![catalog_id], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get::<_, i32>(2)? != 0,
-                u64_at(row, 3)?,
-            ))
+            Ok(Row {
+                id: row.get(0)?,
+                parent: row.get(1)?,
+                is_dir: row.get::<_, i32>(2)? != 0,
+                size: u64_at(row, 3)?,
+                stored: row.get(4)?,
+            })
         })?
         .collect::<rusqlite::Result<_>>()?;
 
     let parent_of: HashMap<i64, i64> = rows
         .iter()
-        .filter_map(|&(id, parent, _, _)| parent.map(|p| (id, p)))
+        .filter_map(|r| r.parent.map(|p| (r.id, p)))
         .collect();
-    let mut totals: HashMap<i64, u64> = rows.iter().filter(|r| r.2).map(|r| (r.0, 0)).collect();
-    for &(id, _, is_dir, size) in &rows {
-        if is_dir || size == 0 {
-            continue;
-        }
-        let mut cur = id;
+    let mut totals: HashMap<i64, u64> = rows
+        .iter()
+        .filter(|r| r.is_dir)
+        .map(|r| (r.id, 0))
+        .collect();
+    for r in rows.iter().filter(|r| !r.is_dir && r.size > 0) {
+        let mut cur = r.id;
         for _ in 0..MAX_TREE_DEPTH {
             let Some(&parent) = parent_of.get(&cur) else {
                 break;
             };
             if let Some(total) = totals.get_mut(&parent) {
-                *total += size;
+                *total += r.size;
             }
             cur = parent;
         }
     }
 
     let mut stmt = conn.prepare_cached("UPDATE file_entries SET dir_size = ?1 WHERE id = ?2")?;
-    for (id, total) in totals {
-        stmt.execute(params![total as i64, id])?;
+    for r in rows.iter().filter(|r| r.is_dir) {
+        let total = totals[&r.id] as i64;
+        if r.stored != Some(total) {
+            stmt.execute(params![total, r.id])?;
+        }
     }
     Ok(())
 }
@@ -313,7 +327,7 @@ pub fn update_file_entry_metadata(
     conn: &Connection,
     id: i64,
     size: u64,
-    modified: Option<&str>,
+    modified: Option<i64>,
 ) -> rusqlite::Result<()> {
     conn.prepare_cached("UPDATE file_entries SET size = ?1, modified = ?2 WHERE id = ?3")?
         .execute(params![size as i64, modified, id])?;
@@ -323,7 +337,7 @@ pub fn update_file_entry_metadata(
 pub fn update_catalog_scanned_at(
     conn: &Connection,
     id: i64,
-    scanned_at: &str,
+    scanned_at: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE catalogs SET scanned_at = ?1 WHERE id = ?2",
@@ -613,7 +627,7 @@ mod tests {
     }
 
     fn catalog(c: &Connection) -> i64 {
-        insert_catalog(c, "test", "/root", "2026-01-01T00:00:00Z").unwrap()
+        insert_catalog(c, "test", "/root", 1_767_225_600).unwrap()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -886,7 +900,7 @@ mod tests {
     fn get_children_filtered_is_catalog_scoped() {
         let c = conn();
         let cat1 = catalog(&c);
-        let cat2 = insert_catalog(&c, "other", "/other", "2026-01-01T00:00:00Z").unwrap();
+        let cat2 = insert_catalog(&c, "other", "/other", 1_767_225_600).unwrap();
         let d2 = dir(&c, cat2, None, "m");
         file(&c, cat2, Some(d2), "m/x.mp3", 1, "mp3");
 
@@ -946,7 +960,7 @@ mod tests {
     fn search_files_is_catalog_scoped() {
         let c = conn();
         let cat1 = catalog(&c);
-        let cat2 = insert_catalog(&c, "other", "/o", "2026-01-01T00:00:00Z").unwrap();
+        let cat2 = insert_catalog(&c, "other", "/o", 1_767_225_600).unwrap();
         file(&c, cat2, None, "secret.txt", 1, "txt");
         assert!(search_files(&c, cat1, "secret").unwrap().hits.is_empty());
     }
@@ -1017,6 +1031,57 @@ mod tests {
             0,
             "raw rows stay sizeless"
         );
+    }
+
+    #[test]
+    fn folder_size_recalc_rewrites_only_changed_folders() {
+        let c = conn();
+        let cat = catalog(&c);
+        let a = dir(&c, cat, None, "a");
+        let f = file(&c, cat, Some(a), "a/f.txt", 10, "txt");
+        let b = dir(&c, cat, None, "b");
+        file(&c, cat, Some(b), "b/g.txt", 5, "txt");
+        recalc_dir_sizes(&c, cat).unwrap();
+
+        delete_file_entries_by_ids(&c, cat, &[f]).unwrap();
+        let before = c.total_changes();
+        recalc_dir_sizes(&c, cat).unwrap();
+        assert_eq!(c.total_changes() - before, 1, "only folder a changed");
+
+        let root = get_children(&c, cat, None).unwrap();
+        let size = |id: i64| root.iter().find(|e| e.id == id).unwrap().size;
+        assert_eq!((size(a), size(b)), (0, 5));
+    }
+
+    #[test]
+    fn migration_converts_text_dates_to_seconds() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE catalogs (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, root_path TEXT NOT NULL,
+                 scanned_at TEXT NOT NULL, total_files INTEGER NOT NULL DEFAULT 0,
+                 total_size INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE file_entries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, catalog_id INTEGER NOT NULL, parent_id INTEGER,
+                 name TEXT NOT NULL, path TEXT NOT NULL, is_dir INTEGER NOT NULL DEFAULT 0,
+                 size INTEGER NOT NULL DEFAULT 0, modified TEXT, extension TEXT,
+                 FOREIGN KEY (catalog_id) REFERENCES catalogs(id) ON DELETE CASCADE,
+                 FOREIGN KEY (parent_id) REFERENCES file_entries(id));
+             INSERT INTO catalogs (name, root_path, scanned_at)
+                 VALUES ('d', '/d', '2026-11-30T03:51:58.9996+00:00');
+             INSERT INTO file_entries (catalog_id, name, path, modified, extension)
+                 VALUES (1, 'a.txt', 'a.txt', '2026-01-01T00:00:00.999999999+00:00', 'txt'),
+                        (1, 'b.txt', 'b.txt', NULL, 'txt');",
+        )
+        .unwrap();
+
+        run_migrations(&c).unwrap();
+
+        assert_eq!(get_catalog_by_id(&c, 1).unwrap().scanned_at, 1_796_010_718);
+        let entries = get_children(&c, 1, None).unwrap();
+        let modified: Vec<Option<i64>> = entries.iter().map(|e| e.modified).collect();
+        assert_eq!(modified, [Some(1_767_225_600), None]);
     }
 
     #[test]

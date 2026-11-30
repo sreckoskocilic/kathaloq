@@ -16,8 +16,7 @@ fn in_memory_db() -> Connection {
 fn test_insert_and_list_catalogs() {
     let conn = in_memory_db();
 
-    let id = kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp/test", "2024-01-01T00:00:00Z")
-        .unwrap();
+    let id = kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp/test", 1_704_067_200).unwrap();
     assert!(id > 0);
 
     let catalogs = kathaloq_lib::db::list_catalogs(&conn).unwrap();
@@ -31,32 +30,18 @@ fn test_delete_catalog_cascades() {
     let conn = in_memory_db();
 
     let catalog_id =
-        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", "2024-01-01T00:00:00Z").unwrap();
+        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", 1_704_067_200).unwrap();
 
-    kathaloq_lib::db::insert_file_entry(
-        &conn,
-        catalog_id,
-        None,
-        "a.txt",
-        "a.txt",
-        false,
-        100,
-        None,
-        Some("txt"),
-    )
-    .unwrap();
-    kathaloq_lib::db::insert_file_entry(
-        &conn,
-        catalog_id,
-        None,
-        "b.txt",
-        "b.txt",
-        false,
-        200,
-        None,
-        Some("txt"),
-    )
-    .unwrap();
+    let db = |name: &str, path: &str, parent: Option<i64>, is_dir: bool| {
+        kathaloq_lib::db::insert_file_entry(
+            &conn, catalog_id, parent, name, path, is_dir, 100, None, None,
+        )
+        .unwrap()
+    };
+    let outer = db("a", "a", None, true);
+    let inner = db("b", "a/b", Some(outer), true);
+    db("c.txt", "a/b/c.txt", Some(inner), false);
+    db("d.txt", "d.txt", None, false);
 
     let children = kathaloq_lib::db::get_children(&conn, catalog_id, None).unwrap();
     assert_eq!(children.len(), 2);
@@ -66,9 +51,13 @@ fn test_delete_catalog_cascades() {
     let catalogs = kathaloq_lib::db::list_catalogs(&conn).unwrap();
     assert_eq!(catalogs.len(), 0);
 
-    // file_entries should be cascade-deleted
-    let children = kathaloq_lib::db::get_children(&conn, catalog_id, None).unwrap();
-    assert_eq!(children.len(), 0);
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM file_entries", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        remaining, 0,
+        "nested folders and their files go with the catalog"
+    );
 }
 
 #[test]
@@ -76,7 +65,7 @@ fn test_media_tags_crud() {
     let conn = in_memory_db();
 
     let catalog_id =
-        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", "2024-01-01T00:00:00Z").unwrap();
+        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", 1_704_067_200).unwrap();
 
     let entry_id = kathaloq_lib::db::insert_file_entry(
         &conn,
@@ -133,7 +122,7 @@ fn test_media_tags_cascade_on_file_delete() {
     let conn = in_memory_db();
 
     let catalog_id =
-        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", "2024-01-01T00:00:00Z").unwrap();
+        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", 1_704_067_200).unwrap();
 
     let entry_id = kathaloq_lib::db::insert_file_entry(
         &conn,
@@ -179,7 +168,7 @@ fn test_update_file_entry_metadata() {
     let conn = in_memory_db();
 
     let catalog_id =
-        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", "2024-01-01T00:00:00Z").unwrap();
+        kathaloq_lib::db::insert_catalog(&conn, "Test", "/tmp", 1_704_067_200).unwrap();
 
     let entry_id = kathaloq_lib::db::insert_file_entry(
         &conn,
@@ -189,23 +178,15 @@ fn test_update_file_entry_metadata() {
         "a.txt",
         false,
         100,
-        Some("2024-01-01T00:00:00Z"),
+        Some(1_704_067_200),
         Some("txt"),
     )
     .unwrap();
 
-    kathaloq_lib::db::update_file_entry_metadata(
-        &conn,
-        entry_id,
-        200,
-        Some("2024-06-01T00:00:00Z"),
-    )
-    .unwrap();
+    kathaloq_lib::db::update_file_entry_metadata(&conn, entry_id, 200, Some(1_717_200_000))
+        .unwrap();
 
     let children = kathaloq_lib::db::get_children(&conn, catalog_id, None).unwrap();
     assert_eq!(children[0].size, 200);
-    assert_eq!(
-        children[0].modified.as_deref(),
-        Some("2024-06-01T00:00:00Z")
-    );
+    assert_eq!(children[0].modified, Some(1_717_200_000));
 }

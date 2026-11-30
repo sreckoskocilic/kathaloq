@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use walkdir::WalkDir;
 
@@ -22,7 +22,7 @@ pub struct DiskEntry {
     pub is_dir: bool,
     pub is_file: bool,
     pub size: u64,
-    pub modified: Option<String>,
+    pub modified: Option<i64>,
     pub extension: Option<String>,
 }
 
@@ -33,7 +33,22 @@ pub enum WalkPolicy {
 }
 
 pub fn walk_disk(root: &Path, policy: WalkPolicy) -> Result<Vec<DiskEntry>, String> {
+    walk(root, policy).map(|(entries, _)| entries)
+}
+
+pub fn walk_disk_lenient(root: &Path) -> Result<(Vec<DiskEntry>, Vec<String>), String> {
+    walk(root, WalkPolicy::SkipUnreadable)
+}
+
+fn walk(root: &Path, policy: WalkPolicy) -> Result<(Vec<DiskEntry>, Vec<String>), String> {
     let mut entries = Vec::new();
+    let mut skipped = Vec::new();
+    let rel = |p: &Path| {
+        p.strip_prefix(root)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .to_string()
+    };
 
     for entry in WalkDir::new(root)
         .follow_links(false)
@@ -48,7 +63,7 @@ pub fn walk_disk(root: &Path, policy: WalkPolicy) -> Result<Vec<DiskEntry>, Stri
         let entry = match entry {
             Ok(e) => e,
             Err(e) if policy == WalkPolicy::SkipUnreadable => {
-                let _ = e;
+                skipped.push(e.path().map(rel).unwrap_or_default());
                 continue;
             }
             Err(e) => return Err(format!("Cannot read directory during scan: {e}")),
@@ -61,8 +76,8 @@ pub fn walk_disk(root: &Path, policy: WalkPolicy) -> Result<Vec<DiskEntry>, Stri
 
         let metadata = match entry.metadata() {
             Ok(m) => m,
-            Err(e) if policy == WalkPolicy::SkipUnreadable => {
-                let _ = e;
+            Err(_) if policy == WalkPolicy::SkipUnreadable => {
+                skipped.push(rel(path));
                 continue;
             }
             Err(e) => {
@@ -71,19 +86,12 @@ pub fn walk_disk(root: &Path, policy: WalkPolicy) -> Result<Vec<DiskEntry>, Stri
         };
 
         let name = entry.file_name().to_string_lossy().to_string();
-        let rel_path = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .to_string();
+        let rel_path = rel(path);
         let is_dir = metadata.is_dir();
         let is_file = metadata.file_type().is_file();
         let size = if is_dir { 0 } else { metadata.len() };
 
-        let modified = metadata.modified().ok().map(|t| {
-            let dt: DateTime<Utc> = t.into();
-            dt.to_rfc3339()
-        });
+        let modified = metadata.modified().ok().and_then(unix_secs);
 
         let extension = if !is_dir {
             path.extension().map(|e| e.to_string_lossy().to_string())
@@ -103,7 +111,17 @@ pub fn walk_disk(root: &Path, policy: WalkPolicy) -> Result<Vec<DiskEntry>, Stri
         });
     }
 
-    Ok(entries)
+    Ok((entries, skipped))
+}
+
+pub fn unix_secs(t: SystemTime) -> Option<i64> {
+    t.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+}
+
+pub fn now_secs() -> i64 {
+    unix_secs(SystemTime::now()).unwrap_or(0)
 }
 
 // Tree depth of a stored relative path, used to delete children before parents.
@@ -209,7 +227,7 @@ fn sync_existing(
 ) -> Result<Synced, String> {
     if db_entry.size != disk.size || db_entry.modified != disk.modified {
         if mode == Mode::Apply {
-            update_file_entry_metadata(conn, db_entry.id, disk.size, disk.modified.as_deref())
+            update_file_entry_metadata(conn, db_entry.id, disk.size, disk.modified)
                 .map_err(|e| e.to_string())?;
         }
         return Ok(Synced::Updated {
@@ -246,7 +264,7 @@ fn insert_new(
         &disk.rel_path,
         disk.is_dir,
         disk.size,
-        disk.modified.as_deref(),
+        disk.modified,
         disk.extension.as_deref(),
     )
     .map_err(|e| e.to_string())?;
@@ -384,8 +402,7 @@ fn reconcile(
     if mode == Mode::Apply {
         recalc_catalog_stats(conn, catalog_id).map_err(|e| e.to_string())?;
 
-        let scanned_at = Utc::now().to_rfc3339();
-        update_catalog_scanned_at(conn, catalog_id, &scanned_at).map_err(|e| e.to_string())?;
+        update_catalog_scanned_at(conn, catalog_id, now_secs()).map_err(|e| e.to_string())?;
     }
 
     Ok(UpdatePreview {
@@ -454,7 +471,7 @@ mod tests {
         write(&tmp.path, ".hidden", b"x");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
 
         let entries = get_all_entries(&c, cat).unwrap();
@@ -483,11 +500,11 @@ mod tests {
         write(&tmp.path, "sub/del.txt", b"X");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         assert_eq!(get_all_entries(&c, cat).unwrap().len(), 4);
 
-        // Mutate the tree: grow one file, delete one, add one.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         write(&tmp.path, "change.txt", b"AAAAAAAA");
         std::fs::remove_file(tmp.path.join("sub/del.txt")).unwrap();
         write(&tmp.path, "new.txt", b"NN");
@@ -516,7 +533,7 @@ mod tests {
         write(&tmp.path, "a/b/d.txt", b"D");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         assert_eq!(
             get_all_entries(&c, cat).unwrap().len(),
@@ -548,7 +565,7 @@ mod tests {
         write(&tmp.path, "old/file.txt", b"X");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         assert_eq!(
             get_all_entries(&c, cat).unwrap().len(),
@@ -586,7 +603,7 @@ mod tests {
         write(&tmp.path, "sub/a.txt", b"AB");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         let before = get_all_entries(&c, cat).unwrap().len();
         let stats_before = get_catalog_by_id(&c, cat).unwrap();
@@ -615,7 +632,7 @@ mod tests {
         write(&tmp.path, "sub/del.txt", b"X");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         let before = get_all_entries(&c, cat).unwrap().len();
 
@@ -633,7 +650,7 @@ mod tests {
         write(&tmp.path, "sub/one.txt", b"A");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         let before = get_all_entries(&c, cat)
             .unwrap()
@@ -667,12 +684,14 @@ mod tests {
         std::fs::create_dir_all(locked.join("inner")).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-        let lenient = walk_disk(&tmp.path, WalkPolicy::SkipUnreadable);
+        let lenient = walk_disk_lenient(&tmp.path);
         let strict = walk_disk(&tmp.path, WalkPolicy::Strict);
 
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let lenient = lenient.expect("a first import must survive one unreadable folder");
+        let (lenient, skipped) =
+            lenient.expect("a first import must survive one unreadable folder");
+        assert_eq!(skipped, ["locked"], "the skipped folder is reported");
         assert!(
             lenient.iter().any(|e| e.name == "a.txt"),
             "reachable files must still be indexed"
@@ -690,7 +709,7 @@ mod tests {
         write(&tmp.path, "music/b.mp3", b"y");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         let before = get_all_entries(&c, cat).unwrap().len();
         assert!(before > 0);
@@ -715,7 +734,7 @@ mod tests {
         write(&tmp.path, "Live", b"was a file");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
         assert!(!get_all_entries(&c, cat).unwrap()[0].is_dir);
 
@@ -742,7 +761,7 @@ mod tests {
         write(&tmp.path, "Mixes/two.mp3", b"bb");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
 
         std::fs::remove_dir_all(tmp.path.join("Mixes")).unwrap();
@@ -779,7 +798,7 @@ mod tests {
         write(&tmp.path, "sub/del.txt", b"X");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
 
         write(&tmp.path, "change.txt", b"AAAAAAAA");
@@ -802,7 +821,7 @@ mod tests {
         write(&tmp.path, "Mixes/two.txt", b"bb");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
 
         std::fs::remove_dir_all(tmp.path.join("Mixes")).unwrap();
@@ -823,7 +842,7 @@ mod tests {
         write(&tmp.path, "song.mp3", b"AAAA");
 
         let c = conn();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         scan_directory(&c, cat, &tmp.path).unwrap();
 
         write(&tmp.path, "song.mp3", b"AAAAAAAA");

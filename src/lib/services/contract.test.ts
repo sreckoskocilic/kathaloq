@@ -21,7 +21,8 @@ function rustToTs(type: string): string {
   if (option) return `${rustToTs(option[1])}|null`;
   const vec = t.match(/^Vec<(.+)>$/);
   if (vec) return `${rustToTs(vec[1])}[]`;
-  if (t === "String") return "string";
+  if (t === "String" || t === "&'static str") return "string";
+  if (t === "()") return "void";
   if (t === "bool") return "boolean";
   if (NUMBER_TYPES.has(t)) return "number";
   return t;
@@ -52,19 +53,24 @@ function tsInterfaces(): Map<string, Map<string, string>> {
 
 const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
-// Rust command name -> argument names as the frontend must send them (camelCase).
-function rustCommands(): Map<string, string[]> {
+function commandReturn(signature: string): string {
+  const result = signature.trim().match(/^Result<(.+),\s*String>$/);
+  return rustToTs(result ? result[1] : signature);
+}
+
+// Rust command name -> argument names as the frontend must send them (camelCase) and return type.
+function rustCommands(): Map<string, { args: string[]; ret: string }> {
   const dir = "src-tauri/src/commands";
-  const commands = new Map<string, string[]>();
+  const commands = new Map<string, { args: string[]; ret: string }>();
   for (const file of readdirSync(root(dir)).filter((f) => f.endsWith(".rs"))) {
     const src = read(`${dir}/${file}`);
-    for (const [, name, params] of src.matchAll(
-      /#\[tauri::command\]\s*pub (?:async )?fn (\w+)\(([^)]*)\)/g
+    for (const [, name, params, ret] of src.matchAll(
+      /#\[tauri::command\]\s*pub (?:async )?fn (\w+)\(([^)]*)\)\s*->\s*([^{]+)\{/g
     )) {
       const args = [...params.matchAll(/(\w+)\s*:\s*(State<)?/g)]
         .filter((m) => !m[2])
         .map((m) => camel(m[1]));
-      commands.set(name, args);
+      commands.set(name, { args, ret: commandReturn(ret) });
     }
   }
   return commands;
@@ -76,11 +82,12 @@ function registeredCommands(): string[] {
   return [...handler[1].matchAll(/commands::(\w+)/g)].map((m) => m[1]);
 }
 
-function frontendInvokes(): { name: string; args: string[] }[] {
+function frontendInvokes(): { name: string; ret: string; args: string[] }[] {
   const src = read("src/lib/services/tauri.ts");
-  return [...src.matchAll(/invoke<[^>]*>\("(\w+)"(?:,\s*\{([^}]*)\})?\)/g)].map((m) => ({
-    name: m[1],
-    args: (m[2] ?? "")
+  return [...src.matchAll(/invoke<([^>]*)>\("(\w+)"(?:,\s*\{([^}]*)\})?\)/g)].map((m) => ({
+    name: m[2],
+    ret: m[1].replace(/\s+/g, ""),
+    args: (m[3] ?? "")
       .split(",")
       .map((a) => a.split(":")[0].trim())
       .filter(Boolean),
@@ -121,10 +128,14 @@ describe("Tauri commands", () => {
     expect(registered.filter((name) => !called.has(name))).toEqual([]);
   });
 
-  for (const { name, args } of invokes) {
+  for (const { name, args, ret } of invokes) {
     it(`${name} is called with the arguments Rust expects`, () => {
       expect(registered, `${name} is not a registered command`).toContain(name);
-      expect([...args].sort()).toEqual([...(commands.get(name) ?? [])].sort());
+      expect([...args].sort()).toEqual([...(commands.get(name)?.args ?? [])].sort());
+    });
+
+    it(`${name} expects the type Rust returns`, () => {
+      expect(ret).toBe(commands.get(name)?.ret);
     });
   }
 

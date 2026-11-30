@@ -45,7 +45,7 @@
         cmp = a.size - b.size;
         break;
       case "modified":
-        cmp = (a.modified ?? "").localeCompare(b.modified ?? "");
+        cmp = (a.modified ?? 0) - (b.modified ?? 0);
         break;
       case "extension":
         cmp = (a.extension ?? "").localeCompare(b.extension ?? "");

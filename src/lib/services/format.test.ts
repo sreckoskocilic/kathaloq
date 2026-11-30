@@ -44,7 +44,7 @@ describe("formatDate", () => {
   });
 
   it("formats ISO date", () => {
-    const result = formatDate("2024-03-15T10:30:00Z");
+    const result = formatDate(1_710_498_600);
     expect(result).toContain("2024");
     expect(result).toContain("15");
   });

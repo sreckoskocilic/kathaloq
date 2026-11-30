@@ -24,7 +24,7 @@
     bumpCatalogVersion,
   } from "./lib/stores/catalog";
   import { theme } from "./lib/stores/theme";
-  import { notifyError } from "./lib/stores/notify";
+  import { notify, notifyError, skippedMessage } from "./lib/stores/notify";
   import Toasts from "./lib/components/Toasts.svelte";
   import * as api from "./lib/services/tauri";
   import { cycleSection, focusSection } from "./lib/services/keynav";
@@ -52,7 +52,8 @@
     showAddModal = false;
     $isLoading = true;
     try {
-      const id = await api.startScan(path, name);
+      const { catalog_id: id, skipped } = await api.startScan(path, name);
+      if (skipped.length > 0) notify(skippedMessage(skipped));
       await loadCatalogs();
       bumpCatalogVersion();
       navigateToFolder(id);

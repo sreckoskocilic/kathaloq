@@ -186,7 +186,7 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         run_migrations(&c).unwrap();
-        let cat = insert_catalog(&c, "t", "/r", "2026-01-01T00:00:00Z").unwrap();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
         let name = format!("song.{ext}");
         let id = insert_file_entry(&c, cat, None, &name, &name, false, 1, None, Some(ext)).unwrap();
         (c, id)

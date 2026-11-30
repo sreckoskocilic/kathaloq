@@ -135,7 +135,7 @@
           </div>
         {/if}
 
-        {#if entry.modified}
+        {#if entry.modified != null}
           <div class="info-row">
             <span class="info-label">Modified</span>
             <span class="info-value">{formatDate(entry.modified)}</span>

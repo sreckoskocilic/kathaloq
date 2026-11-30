@@ -11,7 +11,7 @@ use crate::models::{Catalog, FileEntry, FolderStats, MediaTags, SearchResult};
 #[tauri::command]
 pub async fn list_catalogs(db: State<'_, Database>) -> Result<Vec<Catalog>, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(db::list_catalogs)
             .map_err(|e| e.to_string())
     })
@@ -22,7 +22,7 @@ pub async fn list_catalogs(db: State<'_, Database>) -> Result<Vec<Catalog>, Stri
 #[tauri::command]
 pub async fn delete_catalog(db: State<'_, Database>, id: i64) -> Result<(), String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_conn(|conn| db::delete_catalog(conn, id))
             .map_err(|e| e.to_string())
     })
@@ -37,7 +37,7 @@ pub async fn get_children(
     parent_id: Option<i64>,
 ) -> Result<Vec<FileEntry>, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::get_children(conn, catalog_id, parent_id))
             .map_err(|e| e.to_string())
     })
@@ -52,7 +52,7 @@ pub async fn get_ancestors(
     entry_id: i64,
 ) -> Result<Vec<FileEntry>, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::get_ancestors(conn, catalog_id, entry_id))
             .map_err(|e| e.to_string())
     })
@@ -67,7 +67,7 @@ pub async fn search_files(
     query: String,
 ) -> Result<SearchResult, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::search_files(conn, catalog_id, &query))
             .map_err(|e| e.to_string())
     })
@@ -82,7 +82,7 @@ pub async fn get_folder_stats(
     folder_id: i64,
 ) -> Result<FolderStats, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::get_folder_stats(conn, catalog_id, folder_id))
             .map_err(|e| e.to_string())
     })
@@ -97,7 +97,7 @@ pub async fn get_bulk_stats(
     ids: Vec<i64>,
 ) -> Result<FolderStats, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::get_bulk_stats(conn, catalog_id, &ids))
             .map_err(|e| e.to_string())
     })
@@ -111,7 +111,7 @@ pub async fn get_media_tags(
     file_entry_id: i64,
 ) -> Result<Option<MediaTags>, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::get_media_tags(conn, file_entry_id))
             .map_err(|e| e.to_string())
     })
@@ -125,7 +125,7 @@ pub async fn get_media_tags_bulk(
     file_entry_ids: Vec<i64>,
 ) -> Result<Vec<MediaTags>, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| db::get_media_tags_bulk(conn, &file_entry_ids))
             .map_err(|e| e.to_string())
     })
@@ -141,7 +141,7 @@ pub async fn get_children_filtered(
     media_type: String,
 ) -> Result<Vec<FileEntry>, String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         db.with_read_conn(|conn| {
             db::get_children_filtered(conn, catalog_id, parent_id, &media_type)
         })
@@ -158,7 +158,7 @@ pub async fn remove_file_entries(
     ids: Vec<i64>,
 ) -> Result<(), String> {
     let db = db.inner().clone();
-    tokio::task::spawn_blocking(move || remove_entries(&db, catalog_id, &ids))
+    tauri::async_runtime::spawn_blocking(move || remove_entries(&db, catalog_id, &ids))
         .await
         .map_err(|e| e.to_string())?
 }

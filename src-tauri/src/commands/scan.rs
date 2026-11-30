@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use tauri::State;
 
 use crate::db::{self, Database};
-use crate::models::UpdatePreview;
+use crate::models::{ScanResult, UpdatePreview};
 use crate::scanner::{
-    WalkPolicy, apply_update_entries, index_entries, preview_update_entries, walk_disk,
+    WalkPolicy, apply_update_entries, index_entries, now_secs, preview_update_entries, walk_disk,
+    walk_disk_lenient,
 };
 
 #[tauri::command]
@@ -14,7 +14,7 @@ pub async fn start_scan(
     db: State<'_, Database>,
     path: String,
     name: String,
-) -> Result<i64, String> {
+) -> Result<ScanResult, String> {
     let root = PathBuf::from(&path)
         .canonicalize()
         .map_err(|e| format!("Invalid path: {e}"))?;
@@ -23,9 +23,9 @@ pub async fn start_scan(
     }
 
     let db = db.inner().clone();
-    let scanned_at = Utc::now().to_rfc3339();
+    let scanned_at = now_secs();
 
-    tokio::task::spawn_blocking(move || create_catalog(&db, &root, &name, &scanned_at))
+    tauri::async_runtime::spawn_blocking(move || create_catalog(&db, &root, &name, scanned_at))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -34,9 +34,9 @@ pub(super) fn create_catalog(
     db: &Database,
     root: &Path,
     name: &str,
-    scanned_at: &str,
-) -> Result<i64, String> {
-    let entries = walk_disk(root, WalkPolicy::SkipUnreadable)?;
+    scanned_at: i64,
+) -> Result<ScanResult, String> {
+    let (entries, skipped) = walk_disk_lenient(root)?;
     let root_str = root.to_string_lossy().to_string();
 
     let mut conn = db.lock();
@@ -45,7 +45,10 @@ pub(super) fn create_catalog(
         db::insert_catalog(&tx, name, &root_str, scanned_at).map_err(|e| e.to_string())?;
     index_entries(&tx, catalog_id, &entries)?;
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(catalog_id)
+    Ok(ScanResult {
+        catalog_id,
+        skipped,
+    })
 }
 
 #[tauri::command]
@@ -55,7 +58,7 @@ pub async fn preview_catalog_update(
 ) -> Result<UpdatePreview, String> {
     let db = db.inner().clone();
 
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let root = catalog_root(&db, catalog_id)?;
         let entries = walk_disk(&root, WalkPolicy::Strict)?;
 
@@ -87,7 +90,7 @@ pub async fn apply_catalog_update(
 ) -> Result<UpdatePreview, String> {
     let db = db.inner().clone();
 
-    tokio::task::spawn_blocking(move || update_catalog(&db, catalog_id))
+    tauri::async_runtime::spawn_blocking(move || update_catalog(&db, catalog_id))
         .await
         .map_err(|e| e.to_string())?
 }

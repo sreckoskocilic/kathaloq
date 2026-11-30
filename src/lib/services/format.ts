@@ -34,9 +34,9 @@ export function hasMediaInfo(tags: MediaTags | null | undefined): boolean {
   );
 }
 
-export function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
+export function formatDate(secs: number | null): string {
+  if (secs == null) return "—";
+  const d = new Date(secs * 1000);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString(undefined, {
     year: "numeric",

@@ -11,7 +11,7 @@ pub fn run_migrations(conn: &Connection) -> rusqlite::Result<()> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             root_path TEXT NOT NULL,
-            scanned_at TEXT NOT NULL,
+            scanned_at INTEGER NOT NULL,
             total_files INTEGER NOT NULL DEFAULT 0,
             total_size INTEGER NOT NULL DEFAULT 0
         );
@@ -25,7 +25,7 @@ pub fn run_migrations(conn: &Connection) -> rusqlite::Result<()> {
             path TEXT NOT NULL,
             is_dir INTEGER NOT NULL DEFAULT 0,
             size INTEGER NOT NULL DEFAULT 0,
-            modified TEXT,
+            modified INTEGER,
             extension TEXT,
             FOREIGN KEY (catalog_id) REFERENCES catalogs(id) ON DELETE CASCADE,
             FOREIGN KEY (parent_id) REFERENCES file_entries(id)
@@ -61,12 +61,38 @@ pub fn run_migrations(conn: &Connection) -> rusqlite::Result<()> {
         ",
     )?;
 
+    convert_text_dates(conn)?;
     backfill_name_lower(conn)?;
     backfill_dir_size(conn)?;
 
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_entries_name_lower ON file_entries(name_lower);",
     )
+}
+
+fn column_type(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<Option<String>> {
+    conn.prepare("SELECT type FROM pragma_table_info(?1) WHERE name = ?2")?
+        .query_map([table, column], |row| row.get(0))?
+        .next()
+        .transpose()
+}
+
+fn convert_text_dates(conn: &Connection) -> rusqlite::Result<()> {
+    let to_secs = |table: &str, column: &str, decl: &str, fallback: &str| -> rusqlite::Result<()> {
+        if column_type(conn, table, column)?.as_deref() != Some("TEXT") {
+            return Ok(());
+        }
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column}_secs {decl};
+             UPDATE {table} SET {column}_secs = COALESCE(CAST(strftime('%s', {column}) AS INTEGER), {fallback});
+             ALTER TABLE {table} DROP COLUMN {column};
+             ALTER TABLE {table} RENAME COLUMN {column}_secs TO {column};"
+        ))?;
+        tx.commit()
+    };
+    to_secs("catalogs", "scanned_at", "INTEGER NOT NULL DEFAULT 0", "0")?;
+    to_secs("file_entries", "modified", "INTEGER", "NULL")
 }
 
 fn backfill_dir_size(conn: &Connection) -> rusqlite::Result<()> {

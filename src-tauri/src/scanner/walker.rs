@@ -36,7 +36,7 @@ pub fn index_entries(
             &entry.rel_path,
             entry.is_dir,
             entry.size,
-            entry.modified.as_deref(),
+            entry.modified,
             entry.extension.as_deref(),
         )
         .map_err(|e| e.to_string())?;

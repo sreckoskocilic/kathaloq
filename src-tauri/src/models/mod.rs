@@ -5,9 +5,15 @@ pub struct Catalog {
     pub id: i64,
     pub name: String,
     pub root_path: String,
-    pub scanned_at: String,
+    pub scanned_at: i64,
     pub total_files: u64,
     pub total_size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanResult {
+    pub catalog_id: i64,
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,7 +25,7 @@ pub struct FileEntry {
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
-    pub modified: Option<String>,
+    pub modified: Option<i64>,
     pub extension: Option<String>,
 }
 

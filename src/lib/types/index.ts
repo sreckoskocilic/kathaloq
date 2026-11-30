@@ -2,7 +2,7 @@ export interface Catalog {
   id: number;
   name: string;
   root_path: string;
-  scanned_at: string;
+  scanned_at: number;
   total_files: number;
   total_size: number;
 }
@@ -15,13 +15,18 @@ export interface FileEntry {
   path: string;
   is_dir: boolean;
   size: number;
-  modified: string | null;
+  modified: number | null;
   extension: string | null;
 }
 
 export type Theme = "deep-void" | "warm-carbon" | "sage";
 
 export type MediaFilter = "audio" | "video" | null;
+export interface ScanResult {
+  catalog_id: number;
+  skipped: string[];
+}
+
 export type SortField = "name" | "size" | "modified" | "extension";
 export type SortDirection = "asc" | "desc";
 

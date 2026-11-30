@@ -3,8 +3,8 @@ pub mod updater;
 mod walker;
 
 pub use updater::{
-    WalkPolicy, apply_update, apply_update_entries, preview_update, preview_update_entries,
-    walk_disk,
+    WalkPolicy, apply_update, apply_update_entries, now_secs, preview_update,
+    preview_update_entries, walk_disk, walk_disk_lenient,
 };
 pub use walker::{index_entries, scan_directory};
 
