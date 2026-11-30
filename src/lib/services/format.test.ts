@@ -14,16 +14,22 @@ describe("formatSize", () => {
   });
 
   it("matches Finder's decimal units", () => {
-    expect(formatSize(1000)).toBe("1.0 KB");
-    expect(formatSize(1500)).toBe("1.5 KB");
-    expect(formatSize(1_000_000)).toBe("1.0 MB");
+    expect(formatSize(1000)).toBe("1 KB");
+    expect(formatSize(1500)).toBe("2 KB");
+    expect(formatSize(1_000_000)).toBe("1 MB");
     expect(formatSize(1_000_000_000)).toBe("1.0 GB");
     expect(formatSize(2_000_000_000_000)).toBe("2.0 TB");
   });
 
+  it("rounds KB and MB to whole numbers, keeps one decimal from GB up", () => {
+    expect(formatSize(345_678)).toBe("346 KB");
+    expect(formatSize(12_345_678)).toBe("12 MB");
+    expect(formatSize(1_234_567_890)).toBe("1.2 GB");
+  });
+
   it("rolls up to the next unit instead of printing 1000.0", () => {
     expect(formatSize(999)).toBe("999 B");
-    expect(formatSize(999_999)).toBe("1.0 MB");
+    expect(formatSize(999_999)).toBe("1 MB");
     expect(formatSize(999_999_999)).toBe("1.0 GB");
   });
 

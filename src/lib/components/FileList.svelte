@@ -1,7 +1,9 @@
 <script lang="ts">
   import { currentFiles, isLoading, breadcrumbs } from "../stores/catalog";
   import { columns } from "../stores/settings";
+  import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import { ARROW_DELTA, focusItem, moveItem } from "../services/keynav";
   import { formatSize, formatDate, getFileColor } from "../services/format";
   import type { FileEntry, SortField, SortDirection } from "../types";
 
@@ -59,6 +61,42 @@
     notifySelection();
   }
 
+  onMount(() => currentFiles.subscribe(() => restoreFocus()));
+
+  let listBody: HTMLElement | undefined;
+  let pendingFocus: { id: number | null } | null = null;
+
+  async function restoreFocus() {
+    if (!pendingFocus) return;
+    const { id } = pendingFocus;
+    pendingFocus = null;
+    await tick();
+    const index = id === null ? -1 : sortedFiles.findIndex((f) => f.id === id);
+    const row = listBody?.querySelector<HTMLElement>(
+      index >= 0 ? `[data-index="${index}"]` : "[data-nav-item]"
+    );
+    if (!row) return;
+    if (index >= 0) selectOnly(index);
+    focusItem(row);
+  }
+
+  function selectOnly(index: number) {
+    selectedIds = new SvelteSet([sortedFiles[index].id]);
+    lastClickedIndex = index;
+    notifySelection();
+  }
+
+  function goUpWithFocus() {
+    if ($breadcrumbs.length === 0) return;
+    pendingFocus = { id: $breadcrumbs[$breadcrumbs.length - 1].id };
+    onGoUp();
+  }
+
+  function openWithFocus(entry: FileEntry) {
+    pendingFocus = { id: null };
+    onOpen(entry);
+  }
+
   function notifySelection() {
     const selected = sortedFiles.filter((f) => selectedIds.has(f.id));
     onSelectionChange(selected);
@@ -94,12 +132,44 @@
     if (entry.is_dir) onOpen(entry);
   }
 
-  function handleKeydown(e: KeyboardEvent, entry: FileEntry) {
-    if (e.key === "Enter" && entry.is_dir) onOpen(entry);
-    if (e.key === "Delete" || e.key === "Backspace") {
-      if (selectedIds.size > 0) {
-        handleRemoveSelected();
+  function handleListKeydown(e: KeyboardEvent) {
+    if (!listBody) return;
+    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-nav-item]");
+    if (!row) return;
+    const index = row.dataset.index === undefined ? null : Number(row.dataset.index);
+    const entry = index === null ? null : sortedFiles[index];
+
+    if (e.metaKey && e.key === "ArrowUp") {
+      e.preventDefault();
+      goUpWithFocus();
+    } else if (e.key === "Enter" || (e.metaKey && e.key === "ArrowDown")) {
+      e.preventDefault();
+      if (!entry) goUpWithFocus();
+      else if (entry.is_dir) openWithFocus(entry);
+    } else if (e.key in ARROW_DELTA && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      const firstPick =
+        selectedIds.size === 0 && index !== null && Math.abs(ARROW_DELTA[e.key]) === 1;
+      const next = firstPick ? row : moveItem(listBody, row, ARROW_DELTA[e.key]);
+      if (!next) return;
+      focusItem(next);
+      const j = next.dataset.index === undefined ? null : Number(next.dataset.index);
+      if (j === null) {
+        if (!e.shiftKey) {
+          selectedIds = new SvelteSet();
+          lastClickedIndex = null;
+          notifySelection();
+        }
+      } else if (e.shiftKey && lastClickedIndex !== null) {
+        const start = Math.min(lastClickedIndex, j);
+        const end = Math.max(lastClickedIndex, j);
+        selectedIds = new SvelteSet(sortedFiles.slice(start, end + 1).map((f) => f.id));
+        notifySelection();
+      } else {
+        selectOnly(j);
       }
+    } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.size > 0) {
+      handleRemoveSelected();
     }
   }
 
@@ -160,7 +230,7 @@
       case "extension":
         return entry.is_dir ? "Folder" : (entry.extension?.toUpperCase() ?? "File");
       case "size":
-        return entry.is_dir ? "" : formatSize(entry.size);
+        return formatSize(entry.size);
       case "modified":
         return formatDate(entry.modified);
       default:
@@ -169,7 +239,7 @@
   }
 </script>
 
-<div class="file-list-container">
+<div class="file-list-container" data-nav-section="files">
   {#if $isLoading}
     <div class="loading-state">
       <div class="spinner"></div>
@@ -210,16 +280,15 @@
         {/each}
       </div>
 
-      <div class="list-body" on:click={handleListClick} role="presentation">
+      <div class="list-body" bind:this={listBody} on:click={handleListClick} role="presentation">
         {#if $breadcrumbs.length > 0}
           <div
             class="row row-up"
-            on:dblclick={onGoUp}
-            on:keydown={(e) => {
-              if (e.key === "Enter") onGoUp();
-            }}
+            on:dblclick={goUpWithFocus}
+            on:keydown={handleListKeydown}
             role="row"
             tabindex="0"
+            data-nav-item
           >
             <div class="cell col-name" style:flex="1">
               <span class="file-icon">
@@ -250,9 +319,12 @@
             on:click={(e) => handleRowClick(e, entry, i)}
             on:dblclick={() => handleDblClick(entry)}
             on:contextmenu={(e) => handleContextMenu(e, entry, i)}
-            on:keydown={(e) => handleKeydown(e, entry)}
+            on:keydown={handleListKeydown}
             role="row"
             tabindex="0"
+            data-nav-item
+            data-index={i}
+            data-nav-current={selectedIds.has(entry.id) ? "" : undefined}
           >
             {#each visibleCols as col (col.id)}
               {#if col.id === "name"}

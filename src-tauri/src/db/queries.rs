@@ -114,13 +114,13 @@ pub fn get_children(
 ) -> rusqlite::Result<Vec<FileEntry>> {
     let mut stmt = if parent_id.is_some() {
         conn.prepare(
-            "SELECT id, catalog_id, parent_id, name, path, is_dir, size, modified, extension
+            "SELECT id, catalog_id, parent_id, name, path, is_dir, CASE WHEN is_dir = 1 THEN COALESCE(dir_size, 0) ELSE size END, modified, extension
              FROM file_entries WHERE catalog_id = ?1 AND parent_id = ?2
              ORDER BY is_dir DESC, name ASC",
         )?
     } else {
         conn.prepare(
-            "SELECT id, catalog_id, parent_id, name, path, is_dir, size, modified, extension
+            "SELECT id, catalog_id, parent_id, name, path, is_dir, CASE WHEN is_dir = 1 THEN COALESCE(dir_size, 0) ELSE size END, modified, extension
              FROM file_entries WHERE catalog_id = ?1 AND parent_id IS NULL
              ORDER BY is_dir DESC, name ASC",
         )?
@@ -145,7 +145,7 @@ pub fn search_files(
         .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
     let mut stmt = conn.prepare(
-        "SELECT id, catalog_id, parent_id, name, path, is_dir, size, modified, extension
+        "SELECT id, catalog_id, parent_id, name, path, is_dir, CASE WHEN is_dir = 1 THEN COALESCE(dir_size, 0) ELSE size END, modified, extension
          FROM file_entries WHERE catalog_id = ?1 AND name_lower LIKE ?2 ESCAPE '\\'
          ORDER BY is_dir DESC, name_lower ASC LIMIT ?3",
     )?;
@@ -264,7 +264,49 @@ pub fn recalc_catalog_stats(conn: &Connection, catalog_id: i64) -> rusqlite::Res
         params![catalog_id],
         |row| Ok((u64_at(row, 0)?, u64_at(row, 1)?)),
     )?;
-    update_catalog_stats(conn, catalog_id, total_files, total_size)
+    update_catalog_stats(conn, catalog_id, total_files, total_size)?;
+    recalc_dir_sizes(conn, catalog_id)
+}
+
+pub fn recalc_dir_sizes(conn: &Connection, catalog_id: i64) -> rusqlite::Result<()> {
+    let rows: Vec<(i64, Option<i64>, bool, u64)> = conn
+        .prepare("SELECT id, parent_id, is_dir, size FROM file_entries WHERE catalog_id = ?1")?
+        .query_map(params![catalog_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<_, i32>(2)? != 0,
+                u64_at(row, 3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let parent_of: HashMap<i64, i64> = rows
+        .iter()
+        .filter_map(|&(id, parent, _, _)| parent.map(|p| (id, p)))
+        .collect();
+    let mut totals: HashMap<i64, u64> = rows.iter().filter(|r| r.2).map(|r| (r.0, 0)).collect();
+    for &(id, _, is_dir, size) in &rows {
+        if is_dir || size == 0 {
+            continue;
+        }
+        let mut cur = id;
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(&parent) = parent_of.get(&cur) else {
+                break;
+            };
+            if let Some(total) = totals.get_mut(&parent) {
+                *total += size;
+            }
+            cur = parent;
+        }
+    }
+
+    let mut stmt = conn.prepare_cached("UPDATE file_entries SET dir_size = ?1 WHERE id = ?2")?;
+    for (id, total) in totals {
+        stmt.execute(params![total as i64, id])?;
+    }
+    Ok(())
 }
 
 pub fn update_file_entry_metadata(
@@ -518,7 +560,7 @@ pub fn get_children_filtered(
             INNER JOIN ancestors a ON fe2.id = a.id
             WHERE fe2.parent_id IS NOT NULL AND fe2.catalog_id = ?1 AND a.depth < {MAX_TREE_DEPTH}
         )
-        SELECT fe.id, fe.catalog_id, fe.parent_id, fe.name, fe.path, fe.is_dir, fe.size, fe.modified, fe.extension
+        SELECT fe.id, fe.catalog_id, fe.parent_id, fe.name, fe.path, fe.is_dir, CASE WHEN fe.is_dir = 1 THEN COALESCE(fe.dir_size, 0) ELSE fe.size END, fe.modified, fe.extension
         FROM file_entries fe
         WHERE fe.catalog_id = ?1
           AND {parent_clause}
@@ -942,6 +984,54 @@ mod tests {
         let cat_row = get_catalog_by_id(&c, cat).unwrap();
         assert_eq!(cat_row.total_files, 2);
         assert_eq!(cat_row.total_size, 30);
+    }
+
+    #[test]
+    fn listings_show_recursive_folder_sizes() {
+        let c = conn();
+        let cat = catalog(&c);
+        let a = dir(&c, cat, None, "a");
+        file(&c, cat, Some(a), "a/f1.mp3", 100, "mp3");
+        let b = dir(&c, cat, Some(a), "a/b");
+        file(&c, cat, Some(b), "a/b/f2.txt", 50, "txt");
+        let empty = dir(&c, cat, Some(a), "a/empty");
+        file(&c, cat, None, "top.txt", 7, "txt");
+
+        recalc_catalog_stats(&c, cat).unwrap();
+
+        let size_of =
+            |list: Vec<FileEntry>, id: i64| list.iter().find(|e| e.id == id).unwrap().size;
+        assert_eq!(size_of(get_children(&c, cat, None).unwrap(), a), 150);
+        let inner = get_children(&c, cat, Some(a)).unwrap();
+        assert_eq!(size_of(inner.clone(), b), 50);
+        assert_eq!(size_of(inner, empty), 0);
+        assert_eq!(size_of(search_files(&c, cat, "a").unwrap().hits, a), 150);
+        assert_eq!(
+            size_of(get_children_filtered(&c, cat, None, "audio").unwrap(), a),
+            150
+        );
+
+        let raw = get_all_entries(&c, cat).unwrap();
+        assert_eq!(
+            raw.iter().find(|e| e.id == a).unwrap().size,
+            0,
+            "raw rows stay sizeless"
+        );
+    }
+
+    #[test]
+    fn migration_backfills_folder_sizes_for_existing_catalogs() {
+        let c = conn();
+        let cat = catalog(&c);
+        let a = dir(&c, cat, None, "a");
+        file(&c, cat, Some(a), "a/f.txt", 40, "txt");
+        c.execute_batch("ALTER TABLE file_entries DROP COLUMN dir_size;")
+            .unwrap();
+
+        run_migrations(&c).unwrap();
+
+        let root = get_children(&c, cat, None).unwrap();
+        assert_eq!(root.iter().find(|e| e.id == a).unwrap().size, 40);
     }
 
     #[test]

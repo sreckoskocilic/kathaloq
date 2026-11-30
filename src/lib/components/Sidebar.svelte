@@ -3,10 +3,12 @@
   import { get } from "svelte/store";
   import { catalogs, activeCatalogId, catalogVersion, breadcrumbs } from "../stores/catalog";
   import { sidebarState } from "../stores/sidebar";
+  import { panelWidths } from "../stores/layout";
   import { getAncestors, getChildren } from "../services/tauri";
   import { notifyError } from "../stores/notify";
   import { SvelteSet, SvelteMap } from "svelte/reactivity";
   import TreeNode from "./TreeNode.svelte";
+  import { ARROW_DELTA, focusItem, moveItem } from "../services/keynav";
   import type { BreadcrumbItem, Catalog, FileEntry } from "../types";
 
   export let onAddCatalog: () => void;
@@ -172,6 +174,32 @@
     onSelectFolder(entry.catalog_id, { id: entry.id, name: entry.name }, path);
   }
 
+  let listEl: HTMLElement;
+
+  function handleTreeKeydown(e: KeyboardEvent) {
+    const item = (e.target as HTMLElement).closest<HTMLElement>("[data-nav-item]");
+    if (!item || e.metaKey || e.ctrlKey || e.altKey) return;
+    const expanded = item.getAttribute("aria-expanded");
+    let next: HTMLElement | null = null;
+    if (e.key in ARROW_DELTA) {
+      next = moveItem(listEl, item, ARROW_DELTA[e.key]);
+    } else if (e.key === "ArrowRight") {
+      if (expanded === "false")
+        item.querySelector<HTMLElement>('button[aria-label="Expand"]')?.click();
+      else next = moveItem(listEl, item, 1);
+    } else if (e.key === "ArrowLeft") {
+      if (expanded === "true")
+        item.querySelector<HTMLElement>('button[aria-label="Expand"]')?.click();
+      else
+        next = item.parentElement?.closest<HTMLElement>('[role="group"]')
+          ?.previousElementSibling as HTMLElement | null;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    if (next) focusItem(next);
+  }
+
   function handleDeleteClick(e: MouseEvent, catalog: Catalog) {
     e.stopPropagation();
     onRequestDelete(catalog);
@@ -183,7 +211,7 @@
   }
 </script>
 
-<aside class="sidebar">
+<aside class="sidebar" data-nav-section="sidebar" style:width="{$panelWidths.sidebar}px">
   <div class="sidebar-section-header">
     <span class="section-title">Catalogs</span>
     <button class="header-btn" on:click={onAddCatalog} title="Add catalog">
@@ -193,7 +221,13 @@
     </button>
   </div>
 
-  <div class="catalog-list">
+  <div
+    class="catalog-list"
+    bind:this={listEl}
+    on:keydown={handleTreeKeydown}
+    role="tree"
+    tabindex="-1"
+  >
     {#each $catalogs as catalog (catalog.id)}
       <div class="catalog-group">
         <div
@@ -205,6 +239,10 @@
           aria-selected={$activeCatalogId === catalog.id && selectedFolderId === null}
           tabindex="0"
           aria-expanded={expandedCatalogs.has(catalog.id)}
+          data-nav-item
+          data-nav-current={$activeCatalogId === catalog.id && selectedFolderId === null
+            ? ""
+            : undefined}
         >
           <button
             class="expand-btn"
@@ -331,8 +369,7 @@
 
 <style>
   .sidebar {
-    width: 250px;
-    min-width: 250px;
+    flex-shrink: 0;
     background: var(--sidebar-bg);
     border-right: 1px solid var(--border);
     display: flex;

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import type {
   Catalog,
   FileEntry,
@@ -73,4 +74,8 @@ export async function getMediaTagsBulk(fileEntryIds: number[]): Promise<MediaTag
 
 export async function getThirdPartyLicenses(): Promise<string> {
   return invoke<string>("third_party_licenses");
+}
+
+export async function getAppVersion(): Promise<string> {
+  return getVersion();
 }

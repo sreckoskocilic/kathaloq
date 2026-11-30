@@ -8,7 +8,7 @@ export function formatSize(bytes: number | null | undefined): string {
   if (bytes === 0) return "0 B";
 
   let i = Math.min(Math.floor(Math.log(bytes) / Math.log(SIZE_BASE)), SIZE_UNITS.length - 1);
-  const digits = () => (i > 0 ? 1 : 0);
+  const digits = () => (i >= 3 ? 1 : 0);
   if (
     Number((bytes / SIZE_BASE ** i).toFixed(digits())) >= SIZE_BASE &&
     i < SIZE_UNITS.length - 1

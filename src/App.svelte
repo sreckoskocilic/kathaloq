@@ -10,6 +10,7 @@
   import SettingsModal from "./lib/components/SettingsModal.svelte";
   import UpdateCatalogModal from "./lib/components/UpdateCatalogModal.svelte";
   import InfoModal from "./lib/components/InfoModal.svelte";
+  import Resizer from "./lib/components/Resizer.svelte";
   import {
     catalogs,
     activeCatalogId,
@@ -26,6 +27,7 @@
   import { notifyError } from "./lib/stores/notify";
   import Toasts from "./lib/components/Toasts.svelte";
   import * as api from "./lib/services/tauri";
+  import { cycleSection, focusSection } from "./lib/services/keynav";
   import type { FileEntry, BreadcrumbItem, Catalog } from "./lib/types";
 
   let showAddModal = false;
@@ -207,6 +209,20 @@
     }
   }
 
+  function handleGlobalKeydown(e: KeyboardEvent) {
+    if (document.querySelector(".overlay")) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (focusSection("search")) {
+        e.preventDefault();
+        (document.activeElement as HTMLInputElement).select();
+      }
+      return;
+    }
+    if (e.key !== "Tab" || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    cycleSection(e.shiftKey);
+  }
+
   function handleNavigate(item: BreadcrumbItem) {
     if ($activeCatalogId === null) return;
     if (item.id === null) {
@@ -220,6 +236,8 @@
   }
 </script>
 
+<svelte:window on:keydown={handleGlobalKeydown} />
+
 <div class="app-layout">
   <Sidebar
     onAddCatalog={() => (showAddModal = true)}
@@ -228,6 +246,7 @@
     onRequestUpdate={(catalog) => (updateTarget = catalog)}
     onOpenSettings={() => (showSettings = true)}
   />
+  <Resizer panel="sidebar" />
   <div class="main-area">
     <Toolbar onNavigate={handleNavigate} onGoUp={handleGoUp} />
     <div class="content-area">
@@ -239,6 +258,7 @@
         onSelectionChange={(entries) => (selectedEntries = entries)}
       />
       {#if $activeCatalogId !== null}
+        <Resizer panel="preview" />
         <PreviewPanel entries={selectedEntries} catalogId={$activeCatalogId} />
       {/if}
     </div>

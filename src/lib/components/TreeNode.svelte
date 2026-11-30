@@ -69,6 +69,8 @@
     aria-selected={selectedId === entry.id}
     tabindex="0"
     aria-expanded={entry.is_dir ? expanded : undefined}
+    data-nav-item
+    data-nav-current={selectedId === entry.id ? "" : undefined}
   >
     {#if entry.is_dir}
       <button class="toggle" on:click|stopPropagation={toggle} tabindex="-1" aria-label="Expand">

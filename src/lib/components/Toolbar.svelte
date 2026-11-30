@@ -1,5 +1,6 @@
 <script lang="ts">
   import { breadcrumbs, searchQuery, activeCatalog, mediaFilter } from "../stores/catalog";
+  import { focusSection } from "../services/keynav";
   import type { BreadcrumbItem, MediaFilter } from "../types";
 
   export let onNavigate: (item: BreadcrumbItem) => void;
@@ -36,6 +37,10 @@
     searchInput = "";
     pushedQuery = "";
     searchQuery.set("");
+  }
+
+  function handleSearchKeydown(e: KeyboardEvent) {
+    if (e.key === "ArrowDown" && focusSection("files")) e.preventDefault();
   }
 
   $: canGoBack = $breadcrumbs.length > 0;
@@ -144,14 +149,21 @@
     </div>
   {/if}
 
-  <div class="search-area">
+  <div class="search-area" data-nav-section="search">
     {#if $activeCatalog}
       <div class="search-box">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
           <circle cx="6.5" cy="6.5" r="4.5" stroke="currentColor" stroke-width="1.3" />
           <path d="M10 10l4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
         </svg>
-        <input type="text" placeholder="Search" bind:value={searchInput} on:input={onSearchInput} />
+        <input
+          type="text"
+          placeholder="Search"
+          bind:value={searchInput}
+          on:input={onSearchInput}
+          on:keydown={handleSearchKeydown}
+          data-nav-item
+        />
       </div>
     {/if}
   </div>

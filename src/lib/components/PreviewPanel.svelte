@@ -10,6 +10,7 @@
     hasMediaInfo,
   } from "../services/format";
   import * as api from "../services/tauri";
+  import { panelWidths } from "../stores/layout";
   import { notifyError } from "../stores/notify";
   import { catalogVersion } from "../stores/catalog";
   import type { FileEntry, FolderStats, MediaTags } from "../types";
@@ -80,7 +81,7 @@
   $: multiSize = isMulti ? entries.filter((e) => !e.is_dir).reduce((s, e) => s + e.size, 0) : 0;
 </script>
 
-<aside class="preview-panel">
+<aside class="preview-panel" style:width="{$panelWidths.preview}px">
   {#if entries.length === 0}
     <div class="no-selection">
       <svg width="32" height="32" viewBox="0 0 32 32" fill="none" opacity="0.3">
@@ -308,8 +309,7 @@
 
 <style>
   .preview-panel {
-    width: 270px;
-    min-width: 270px;
+    flex-shrink: 0;
     background: var(--bg-surface);
     border-left: 1px solid var(--border);
     display: flex;

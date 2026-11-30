@@ -3,7 +3,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-use crate::db::{insert_file_entry, update_catalog_stats};
+use crate::db::{insert_file_entry, recalc_dir_sizes, update_catalog_stats};
 use crate::scanner::media::extract_and_store_tags;
 use crate::scanner::updater::{DiskEntry, WalkPolicy, is_media_entry, walk_disk};
 
@@ -54,5 +54,5 @@ pub fn index_entries(
     }
 
     update_catalog_stats(conn, catalog_id, total_files, total_size).map_err(|e| e.to_string())?;
-    Ok(())
+    recalc_dir_sizes(conn, catalog_id).map_err(|e| e.to_string())
 }

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { columns, toggleColumn } from "../stores/settings";
   import { theme } from "../stores/theme";
-  import { getThirdPartyLicenses } from "../services/tauri";
+  import { onMount } from "svelte";
+  import { getAppVersion, getThirdPartyLicenses } from "../services/tauri";
   import { notifyError } from "../stores/notify";
   import type { Theme } from "../types";
 
@@ -12,6 +13,15 @@
     { id: "warm-carbon", label: "Warm Carbon", desc: "Charcoal with amber glow" },
     { id: "sage", label: "Sage", desc: "Earthy olive green" },
   ];
+
+  let appVersion = "";
+  onMount(async () => {
+    try {
+      appVersion = await getAppVersion();
+    } catch {
+      appVersion = "";
+    }
+  });
 
   let showLicenses = false;
   let licensesHtml = "";
@@ -107,6 +117,7 @@
 
     <section>
       <h3>About</h3>
+      <p class="app-version">Kathaloq {appVersion ? `v${appVersion}` : ""}</p>
       <button class="btn-licenses" on:click={openLicenses}>Open Source Licenses</button>
     </section>
 
@@ -340,6 +351,12 @@
     background: var(--accent-hover);
     transform: translateY(-1px);
     box-shadow: var(--shadow-sm);
+  }
+
+  .app-version {
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 10px;
   }
 
   .btn-licenses {

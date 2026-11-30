@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-use super::queries::search_key;
+use super::queries::{recalc_dir_sizes, search_key};
 
 const SEARCH_KEY_VERSION: i64 = 1;
 
@@ -62,10 +62,30 @@ pub fn run_migrations(conn: &Connection) -> rusqlite::Result<()> {
     )?;
 
     backfill_name_lower(conn)?;
+    backfill_dir_size(conn)?;
 
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_entries_name_lower ON file_entries(name_lower);",
     )
+}
+
+fn backfill_dir_size(conn: &Connection) -> rusqlite::Result<()> {
+    let has_column = conn
+        .prepare("SELECT 1 FROM pragma_table_info('file_entries') WHERE name = 'dir_size'")?
+        .exists([])?;
+    if has_column {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("ALTER TABLE file_entries ADD COLUMN dir_size INTEGER;")?;
+    let catalog_ids: Vec<i64> = tx
+        .prepare("SELECT id FROM catalogs")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in catalog_ids {
+        recalc_dir_sizes(&tx, id)?;
+    }
+    tx.commit()
 }
 
 fn backfill_name_lower(conn: &Connection) -> rusqlite::Result<()> {
