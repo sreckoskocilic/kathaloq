@@ -1,6 +1,6 @@
 [package]
 name = "kathaloq"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -20,6 +20,9 @@ serde_json = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 walkdir = "2"
 unicode-normalization = "0.1.25"
+
+[profile.dev]
+debug = false
 
 [profile.release]
 lto = true
