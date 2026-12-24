@@ -35,3 +35,6 @@ updates:
     ignore:
       - dependency-name: "tauri*"
         update-types: ["version-update:semver-minor"]
+      # Tauri still uses walkdir 2; version 3 would bundle both.
+      - dependency-name: "walkdir"
+        update-types: ["version-update:semver-major"]
