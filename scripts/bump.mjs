@@ -24,3 +24,7 @@ execFileSync("npm", ["version", version, "--no-git-tag-version", "--allow-same-v
 replace("src-tauri/tauri.conf.json", /("version":\s*")[^"]+(")/, `$1${version}$2`);
 replace("src-tauri/Cargo.toml", /^(version = ")[^"]+(")/m, `$1${version}$2`);
 replace("src-tauri/Cargo.lock", /(name = "kathaloq"\nversion = ")[^"]+(")/, `$1${version}$2`);
+execFileSync("cargo", ["about", "generate", "about.hbs", "-o", "THIRD-PARTY-LICENSES.html"], {
+  cwd: "src-tauri",
+  stdio: "inherit",
+});

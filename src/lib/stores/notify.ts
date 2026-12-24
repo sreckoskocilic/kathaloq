@@ -28,6 +28,11 @@ export function skippedMessage(skipped: string[]): string {
   return `Catalog added, but ${what} could not be read and ${skipped.length === 1 ? "was" : "were"} skipped: ${shown}${more}. Syncing this catalog will fail until they are readable.`;
 }
 
+export function withoutDetailsMessage(count: number): string {
+  const what = count === 1 ? "1 media file has" : `${count} media files have`;
+  return `${what} no details because ffprobe is missing or not working. Install or repair FFmpeg (brew install ffmpeg), then sync this catalog to fill them in.`;
+}
+
 export function dismissNotice(id: number): void {
   notices.update((all) => all.filter((n) => n.id !== id));
 }

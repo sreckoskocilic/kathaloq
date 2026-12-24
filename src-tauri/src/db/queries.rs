@@ -98,7 +98,6 @@ pub fn insert_file_entry(
     modified: Option<i64>,
     extension: Option<&str>,
 ) -> rusqlite::Result<i64> {
-    // Cached stmt: per-file scan hot path, skip re-parsing the INSERT each file.
     conn.prepare_cached(
         "INSERT INTO file_entries (catalog_id, parent_id, name, name_lower, path, is_dir, size, modified, extension)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -368,7 +367,6 @@ pub fn get_folder_stats(
     catalog_id: i64,
     folder_id: i64,
 ) -> rusqlite::Result<FolderStats> {
-    // SUM over descendants in one CTE, not id-collect + a query_row per row (old N+1).
     let (file_count, folder_count, total_size): (u64, u64, u64) = conn.query_row(
         "WITH RECURSIVE descendants(id, depth) AS (
             SELECT id, 0 FROM file_entries WHERE id = ?1 AND catalog_id = ?2
@@ -400,7 +398,7 @@ pub fn get_bulk_stats(
     ids: &[i64],
 ) -> rusqlite::Result<FolderStats> {
     // Coverage set: a selected file counts itself, a selected folder its descendants
-    // (not itself), overlaps de-dup. One CTE, not the old per-id query loops.
+    // (not itself), overlaps de-dup.
     if ids.is_empty() {
         return Ok(FolderStats {
             file_count: 0,
@@ -486,6 +484,12 @@ pub fn insert_media_tags(
         info.fps,
     ])?;
     Ok(conn.last_insert_rowid())
+}
+
+pub fn delete_media_tags(conn: &Connection, file_entry_id: i64) -> rusqlite::Result<()> {
+    conn.prepare_cached("DELETE FROM media_tags WHERE file_entry_id = ?1")?
+        .execute(params![file_entry_id])?;
+    Ok(())
 }
 
 const MEDIA_TAG_COLUMNS: &str = "id, file_entry_id, duration_secs, bitrate, sample_rate, channels, title, artist, album, genre, year, track_number, video_codec, fps";
@@ -666,14 +670,12 @@ mod tests {
         assert_eq!(ids, expected);
     }
 
-    // Circular parent_id chain must terminate (M1 regression: used to loop forever).
     #[test]
     fn collect_descendant_ids_terminates_on_cycle() {
         let c = conn();
         let cat = catalog(&c);
         let a = dir(&c, cat, None, "a");
         let b = dir(&c, cat, Some(a), "a/b");
-        // Make it circular: a↔b.
         c.execute(
             "UPDATE file_entries SET parent_id = ?1 WHERE id = ?2",
             params![b, a],

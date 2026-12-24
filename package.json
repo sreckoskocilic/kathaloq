@@ -1,7 +1,7 @@
 {
   "name": "kathaloq",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,7 +23,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
-    "@tauri-apps/cli": "~2.12.6",
+    "@tauri-apps/cli": "~2.13.1",
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^26.6.3",
     "eslint": "^10.11.0",
@@ -40,7 +40,7 @@
     "vitest": "^5.0.2"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.12.5",
+    "@tauri-apps/api": "~2.13.0",
     "@tauri-apps/plugin-dialog": "^2.8.0"
   },
   "allowScripts": {

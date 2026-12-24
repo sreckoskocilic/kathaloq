@@ -2,16 +2,12 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 
 use rusqlite::Connection;
 use serde::Deserialize;
 
 use crate::db::{MediaInfo, insert_media_tags};
 
-// Single source of truth for the media-filter extension sets. The audio/video
-// filters (db::get_children_filtered) and tag extraction (is_media_file) share
-// these so a format can never appear in a filter yet be ignored for tagging.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "ogg", "opus", "wav", "aiff", "aif", "m4a", "m4b", "aac", "wma", "ape", "wv",
     "mpc",
@@ -30,20 +26,23 @@ pub fn is_media_file(extension: Option<&str>) -> bool {
 // A Finder-launched app does not inherit the shell PATH, so Homebrew's dirs are searched too.
 const FFPROBE_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 
-fn ffprobe() -> Option<&'static Path> {
-    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
-    FOUND
-        .get_or_init(|| {
-            let path_dirs = std::env::var_os("PATH")
-                .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-                .unwrap_or_default();
-            path_dirs
-                .into_iter()
-                .chain(FFPROBE_DIRS.iter().map(PathBuf::from))
-                .map(|dir| dir.join("ffprobe"))
-                .find(|candidate| candidate.is_file())
-        })
-        .as_deref()
+pub fn find_ffprobe() -> Option<PathBuf> {
+    let path_dirs = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default();
+    path_dirs
+        .into_iter()
+        .chain(FFPROBE_DIRS.iter().map(PathBuf::from))
+        .map(|dir| dir.join("ffprobe"))
+        .find(|candidate| candidate.is_file() && runs(candidate))
+}
+
+// A Homebrew upgrade can leave ffprobe in place but unable to start.
+fn runs(ffprobe: &Path) -> bool {
+    Command::new(ffprobe)
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 #[derive(Deserialize)]
@@ -156,12 +155,10 @@ fn readable(path: &Path) -> bool {
 
 pub fn extract_and_store_tags(
     conn: &Connection,
+    ffprobe: &Path,
     file_entry_id: i64,
     file_path: &Path,
 ) -> Result<bool, String> {
-    let Some(ffprobe) = ffprobe() else {
-        return Ok(false);
-    };
     if !readable(file_path) {
         return Ok(false);
     }
@@ -193,7 +190,7 @@ pub fn extract_and_store_tags(
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_and_store_tags, is_media_file, parse_probe};
+    use super::{extract_and_store_tags, find_ffprobe, is_media_file, parse_probe, runs};
     use crate::db::{get_media_tags, insert_catalog, insert_file_entry, run_migrations};
     use rusqlite::Connection;
     use std::path::PathBuf;
@@ -201,10 +198,10 @@ mod tests {
     #[test]
     fn recognizes_media_extensions() {
         assert!(is_media_file(Some("mp3")));
-        assert!(is_media_file(Some("MP3"))); // case-insensitive
+        assert!(is_media_file(Some("MP3")));
         assert!(is_media_file(Some("flac")));
         assert!(is_media_file(Some("mp4")));
-        assert!(is_media_file(Some("mkv"))); // video set, shared with the video filter
+        assert!(is_media_file(Some("mkv")));
         assert!(is_media_file(Some("webm")));
     }
 
@@ -326,6 +323,17 @@ mod tests {
         b
     }
 
+    fn ffprobe() -> PathBuf {
+        find_ffprobe().expect("a working ffprobe must be installed")
+    }
+
+    #[test]
+    fn a_program_that_fails_to_start_does_not_count_as_ffprobe() {
+        assert!(runs(&ffprobe()));
+        assert!(!runs(&PathBuf::from("/usr/bin/false")));
+        assert!(!runs(&PathBuf::from("/nonexistent/ffprobe")));
+    }
+
     fn db_with_file(ext: &str) -> (Connection, i64) {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
@@ -341,7 +349,7 @@ mod tests {
         let file = TempFile::new("song.wav", &wav_bytes(4410));
         let (c, id) = db_with_file("wav");
 
-        let stored = extract_and_store_tags(&c, id, &file.path).unwrap();
+        let stored = extract_and_store_tags(&c, &ffprobe(), id, &file.path).unwrap();
         assert!(stored, "a parseable file reports that it stored tags");
 
         let tags = get_media_tags(&c, id).unwrap().expect("a row was written");
@@ -354,9 +362,7 @@ mod tests {
 
     #[test]
     fn a_real_video_is_read_through_ffprobe() {
-        let ffmpeg = super::ffprobe()
-            .expect("ffprobe must be installed")
-            .with_file_name("ffmpeg");
+        let ffmpeg = ffprobe().with_file_name("ffmpeg");
         let file = TempFile::new("clip.mkv", b"");
         let made = std::process::Command::new(ffmpeg)
             .args([
@@ -375,7 +381,7 @@ mod tests {
         assert!(made.success());
         let (c, id) = db_with_file("mkv");
 
-        assert!(extract_and_store_tags(&c, id, &file.path).unwrap());
+        assert!(extract_and_store_tags(&c, &ffprobe(), id, &file.path).unwrap());
         let tags = get_media_tags(&c, id).unwrap().unwrap();
         assert_eq!(tags.video_codec.as_deref(), Some("mpeg4"));
         assert_eq!(tags.fps, Some(25.0));
@@ -387,7 +393,7 @@ mod tests {
         let file = TempFile::new("broken.mp3", &vec![0xAAu8; 4096]);
         let (c, id) = db_with_file("mp3");
 
-        let stored = extract_and_store_tags(&c, id, &file.path).unwrap();
+        let stored = extract_and_store_tags(&c, &ffprobe(), id, &file.path).unwrap();
         assert!(!stored, "nothing was actually read off the file");
 
         assert!(
@@ -401,7 +407,7 @@ mod tests {
         let (c, id) = db_with_file("mp3");
         let missing = std::env::temp_dir().join("kathaloq-media-does-not-exist.mp3");
 
-        let stored = extract_and_store_tags(&c, id, &missing).unwrap();
+        let stored = extract_and_store_tags(&c, &ffprobe(), id, &missing).unwrap();
         assert!(!stored);
         assert!(
             get_media_tags(&c, id).unwrap().is_none(),

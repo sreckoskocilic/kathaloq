@@ -2,6 +2,7 @@ pub mod media;
 pub mod updater;
 mod walker;
 
+pub use media::find_ffprobe;
 pub use updater::{
     WalkPolicy, apply_update, apply_update_entries, now_secs, preview_update,
     preview_update_entries, walk_disk, walk_disk_lenient,
@@ -33,7 +34,7 @@ mod tests {
         assert!(should_skip(".hidden"));
         assert!(should_skip("._resourcefork"));
         assert!(should_skip("Thumbs.db"));
-        assert!(should_skip("thumbs.db")); // case-insensitive
+        assert!(should_skip("thumbs.db"));
         assert!(should_skip("desktop.ini"));
         assert!(should_skip("System Volume Information"));
     }

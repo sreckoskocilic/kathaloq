@@ -8,11 +8,12 @@ use walkdir::WalkDir;
 use std::collections::HashSet;
 
 use crate::db::{
-    collect_descendant_ids, delete_file_entries_by_ids, get_all_entries, insert_file_entry,
-    media_tagged_ids, recalc_catalog_stats, update_catalog_scanned_at, update_file_entry_metadata,
+    collect_descendant_ids, delete_file_entries_by_ids, delete_media_tags, get_all_entries,
+    insert_file_entry, media_tagged_ids, recalc_catalog_stats, update_catalog_scanned_at,
+    update_file_entry_metadata,
 };
 use crate::models::{FileEntry, UpdatePreview};
-use crate::scanner::media::{extract_and_store_tags, is_media_file};
+use crate::scanner::media::{extract_and_store_tags, find_ffprobe, is_media_file};
 use crate::scanner::should_skip;
 
 pub struct DiskEntry {
@@ -124,7 +125,6 @@ pub fn now_secs() -> i64 {
     unix_secs(SystemTime::now()).unwrap_or(0)
 }
 
-// Tree depth of a stored relative path, used to delete children before parents.
 fn path_depth(path: &str) -> usize {
     path.chars().filter(|&c| c == '/' || c == '\\').count()
 }
@@ -169,19 +169,33 @@ pub(crate) fn is_media_entry(disk: &DiskEntry) -> bool {
     disk.is_file && is_media_file(disk.extension.as_deref())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagWork {
+    Nothing,
+    Read,
+    NoFfprobe,
+}
+
 fn backfill_tags(
     conn: &Connection,
     mode: Mode,
+    ffprobe: Option<&Path>,
     disk: &DiskEntry,
     entry_id: i64,
-) -> Result<bool, String> {
+) -> Result<TagWork, String> {
     if !is_media_entry(disk) {
-        return Ok(false);
+        return Ok(TagWork::Nothing);
     }
-    match mode {
-        Mode::Preview => Ok(true),
-        Mode::Apply => extract_and_store_tags(conn, entry_id, &disk.full_path),
-    }
+    let Some(ffprobe) = ffprobe else {
+        return Ok(TagWork::NoFfprobe);
+    };
+    let read =
+        mode == Mode::Preview || extract_and_store_tags(conn, ffprobe, entry_id, &disk.full_path)?;
+    Ok(if read {
+        TagWork::Read
+    } else {
+        TagWork::Nothing
+    })
 }
 
 fn drop_type_flipped(
@@ -214,13 +228,14 @@ fn drop_type_flipped(
 }
 
 enum Synced {
-    Updated { tagged: bool },
-    Unchanged { tagged: bool },
+    Updated(TagWork),
+    Unchanged(TagWork),
 }
 
 fn sync_existing(
     conn: &Connection,
     mode: Mode,
+    ffprobe: Option<&Path>,
     disk: &DiskEntry,
     db_entry: &FileEntry,
     tagged_ids: &HashSet<i64>,
@@ -229,34 +244,24 @@ fn sync_existing(
         if mode == Mode::Apply {
             update_file_entry_metadata(conn, db_entry.id, disk.size, disk.modified)
                 .map_err(|e| e.to_string())?;
+            delete_media_tags(conn, db_entry.id).map_err(|e| e.to_string())?;
         }
-        return Ok(Synced::Updated {
-            tagged: backfill_tags(conn, mode, disk, db_entry.id)?,
-        });
+        return backfill_tags(conn, mode, ffprobe, disk, db_entry.id).map(Synced::Updated);
     }
 
-    if !is_media_entry(disk) {
-        return Ok(Synced::Unchanged { tagged: false });
+    if tagged_ids.contains(&db_entry.id) {
+        return Ok(Synced::Unchanged(TagWork::Nothing));
     }
-    let has_tags = tagged_ids.contains(&db_entry.id);
-    Ok(Synced::Unchanged {
-        tagged: !has_tags && backfill_tags(conn, mode, disk, db_entry.id)?,
-    })
+    backfill_tags(conn, mode, ffprobe, disk, db_entry.id).map(Synced::Unchanged)
 }
 
 fn insert_new(
     conn: &Connection,
     catalog_id: i64,
-    mode: Mode,
     disk: &DiskEntry,
     parent_id: Option<i64>,
-    path_to_id: &mut HashMap<String, i64>,
-) -> Result<bool, String> {
-    if mode == Mode::Preview {
-        return Ok(is_media_entry(disk));
-    }
-
-    let entry_id = insert_file_entry(
+) -> Result<i64, String> {
+    insert_file_entry(
         conn,
         catalog_id,
         parent_id,
@@ -267,9 +272,7 @@ fn insert_new(
         disk.modified,
         disk.extension.as_deref(),
     )
-    .map_err(|e| e.to_string())?;
-    path_to_id.insert(disk.rel_path.clone(), entry_id);
-    backfill_tags(conn, mode, disk, entry_id)
+    .map_err(|e| e.to_string())
 }
 
 pub fn preview_update(
@@ -286,7 +289,14 @@ pub fn preview_update_entries(
     catalog_id: i64,
     disk_entries: &[DiskEntry],
 ) -> Result<UpdatePreview, String> {
-    reconcile(conn, catalog_id, disk_entries, Mode::Preview)
+    let ffprobe = find_ffprobe();
+    reconcile(
+        conn,
+        catalog_id,
+        disk_entries,
+        Mode::Preview,
+        ffprobe.as_deref(),
+    )
 }
 
 pub fn apply_update(
@@ -303,7 +313,14 @@ pub fn apply_update_entries(
     catalog_id: i64,
     disk_entries: &[DiskEntry],
 ) -> Result<UpdatePreview, String> {
-    reconcile(conn, catalog_id, disk_entries, Mode::Apply)
+    let ffprobe = find_ffprobe();
+    reconcile(
+        conn,
+        catalog_id,
+        disk_entries,
+        Mode::Apply,
+        ffprobe.as_deref(),
+    )
 }
 
 fn reconcile(
@@ -311,6 +328,7 @@ fn reconcile(
     catalog_id: i64,
     disk_entries: &[DiskEntry],
     mode: Mode,
+    ffprobe: Option<&Path>,
 ) -> Result<UpdatePreview, String> {
     let db_entries = get_all_entries(conn, catalog_id).map_err(|e| e.to_string())?;
     let mut db_map: HashMap<String, FileEntry> = HashMap::new();
@@ -324,6 +342,7 @@ fn reconcile(
     let mut updated: u64 = 0;
     let mut unchanged: u64 = 0;
     let mut tags_to_backfill: u64 = 0;
+    let mut media_without_details: u64 = 0;
     let mut deleted_files: u64 = 0;
     let mut deleted_folders: u64 = 0;
     let mut seen_paths: HashSet<String> = HashSet::new();
@@ -349,29 +368,34 @@ fn reconcile(
             .map(|p| p.to_string_lossy().to_string());
         let parent_id = parent_path.and_then(|pp| path_to_id.get(&pp).copied());
 
-        match db_map.get(&disk.rel_path) {
+        let tag_work = match db_map.get(&disk.rel_path) {
             Some(db_entry) => {
                 path_to_id.insert(disk.rel_path.clone(), db_entry.id);
-                let tagged = match sync_existing(conn, mode, disk, db_entry, &tagged_ids)? {
-                    Synced::Updated { tagged } => {
+                match sync_existing(conn, mode, ffprobe, disk, db_entry, &tagged_ids)? {
+                    Synced::Updated(work) => {
                         updated += 1;
-                        tagged
+                        work
                     }
-                    Synced::Unchanged { tagged } => {
+                    Synced::Unchanged(work) => {
                         unchanged += 1;
-                        tagged
+                        work
                     }
-                };
-                if tagged {
-                    tags_to_backfill += 1;
                 }
             }
             None => {
-                if insert_new(conn, catalog_id, mode, disk, parent_id, &mut path_to_id)? {
-                    tags_to_backfill += 1;
-                }
                 added += 1;
+                let entry_id = match mode {
+                    Mode::Preview => 0,
+                    Mode::Apply => insert_new(conn, catalog_id, disk, parent_id)?,
+                };
+                path_to_id.insert(disk.rel_path.clone(), entry_id);
+                backfill_tags(conn, mode, ffprobe, disk, entry_id)?
             }
+        };
+        match tag_work {
+            TagWork::Nothing => {}
+            TagWork::Read => tags_to_backfill += 1,
+            TagWork::NoFfprobe => media_without_details += 1,
         }
     }
 
@@ -388,8 +412,7 @@ fn reconcile(
         }
     }
 
-    // Sort parents before children; delete removes in reverse (children first),
-    // so the parent_id FK holds without defer_foreign_keys.
+    // delete_file_entries_by_ids removes in reverse, so parents must come first here.
     to_delete.sort_by_key(|e| path_depth(&e.path));
     let ids_to_delete: Vec<i64> = to_delete.iter().map(|e| e.id).collect();
 
@@ -397,8 +420,6 @@ fn reconcile(
         delete_file_entries_by_ids(conn, catalog_id, &ids_to_delete).map_err(|e| e.to_string())?;
     }
 
-    // Totals from the rows, not the disk-walk tally, so a mid-scan hiccup can't
-    // desync catalogs.total_*.
     if mode == Mode::Apply {
         recalc_catalog_stats(conn, catalog_id).map_err(|e| e.to_string())?;
 
@@ -412,6 +433,7 @@ fn reconcile(
         deleted_folders,
         unchanged,
         tags_to_backfill,
+        media_without_details,
     })
 }
 
@@ -419,7 +441,7 @@ fn reconcile(
 mod tests {
     use super::*;
     use crate::db::{get_all_entries, get_catalog_by_id, insert_catalog, run_migrations};
-    use crate::scanner::scan_directory;
+    use crate::scanner::{index_entries, scan_directory};
     use rusqlite::Connection;
     use std::path::PathBuf;
 
@@ -853,6 +875,58 @@ mod tests {
             previewed.tags_to_backfill, 1,
             "a changed media file has its tags re-read, so the preview must say so"
         );
+    }
+
+    fn sync_with(c: &Connection, cat: i64, root: &Path, ffprobe: Option<&Path>) -> UpdatePreview {
+        let entries = walk_disk(root, WalkPolicy::Strict).unwrap();
+        let previewed = reconcile(c, cat, &entries, Mode::Preview, ffprobe).unwrap();
+        let applied = reconcile(c, cat, &entries, Mode::Apply, ffprobe).unwrap();
+        assert_same_counts(&previewed, &applied);
+        assert_eq!(
+            previewed.media_without_details,
+            applied.media_without_details
+        );
+        applied
+    }
+
+    #[test]
+    fn media_imported_without_ffprobe_gets_its_details_on_a_later_sync() {
+        let tmp = TempDir::new("noffprobe");
+        write(&tmp.path, "song.mp3", b"AAAA");
+        write(&tmp.path, "notes.txt", b"n");
+        let c = conn();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
+
+        let entries = walk_disk(&tmp.path, WalkPolicy::Strict).unwrap();
+        assert_eq!(index_entries(&c, cat, &entries, None).unwrap(), 1);
+        assert_eq!(get_all_entries(&c, cat).unwrap().len(), 2);
+
+        let still_missing = sync_with(&c, cat, &tmp.path, None);
+        assert_eq!(still_missing.media_without_details, 1);
+        assert_eq!(still_missing.tags_to_backfill, 0);
+        assert!(media_tagged_ids(&c, cat).unwrap().is_empty());
+
+        let ffprobe = find_ffprobe().expect("a working ffprobe must be installed");
+        let installed = sync_with(&c, cat, &tmp.path, Some(&ffprobe));
+        assert_eq!(installed.media_without_details, 0);
+        assert_eq!(media_tagged_ids(&c, cat).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_media_file_changed_without_ffprobe_loses_its_old_details() {
+        let tmp = TempDir::new("staletags");
+        write(&tmp.path, "song.mp3", b"AAAA");
+        let c = conn();
+        let cat = insert_catalog(&c, "t", "/r", 1_767_225_600).unwrap();
+        scan_directory(&c, cat, &tmp.path).unwrap();
+        assert_eq!(media_tagged_ids(&c, cat).unwrap().len(), 1);
+
+        write(&tmp.path, "song.mp3", b"AAAAAAAA");
+        let applied = sync_with(&c, cat, &tmp.path, None);
+
+        assert_eq!(applied.updated, 1);
+        assert_eq!(applied.media_without_details, 1);
+        assert!(media_tagged_ids(&c, cat).unwrap().is_empty());
     }
 
     fn walked_paths(root: &Path) -> Vec<String> {

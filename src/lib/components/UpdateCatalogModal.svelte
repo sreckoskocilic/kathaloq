@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Catalog, UpdatePreview } from "../types";
   import * as api from "../services/tauri";
+  import { withoutDetailsMessage } from "../stores/notify";
 
   export let catalog: Catalog;
   export let onComplete: () => void;
@@ -128,6 +129,10 @@
         {/if}
       </div>
 
+      {#if preview.media_without_details > 0}
+        <p class="hint">{withoutDetailsMessage(preview.media_without_details)}</p>
+      {/if}
+
       {#if hasChanges}
         <p class="hint">Apply these changes to the catalog?</p>
         <div class="actions">
@@ -169,6 +174,9 @@
           <span class="stat-value">{result.unchanged}</span>
         </div>
       </div>
+      {#if result.media_without_details > 0}
+        <p class="hint">{withoutDetailsMessage(result.media_without_details)}</p>
+      {/if}
       <p class="hint success">Catalog updated successfully.</p>
       <div class="actions">
         <button class="btn btn-primary" on:click={handleDone}>Done</button>

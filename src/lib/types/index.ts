@@ -25,6 +25,7 @@ export type MediaFilter = "audio" | "video" | null;
 export interface ScanResult {
   catalog_id: number;
   skipped: string[];
+  media_without_details: number;
 }
 
 export type SortField = "name" | "size" | "modified" | "extension";
@@ -77,6 +78,7 @@ export interface UpdatePreview {
   deleted_folders: number;
   unchanged: number;
   tags_to_backfill: number;
+  media_without_details: number;
 }
 
 export const DEFAULT_COLUMNS: ColumnConfig[] = [

@@ -14,6 +14,7 @@ pub struct Catalog {
 pub struct ScanResult {
     pub catalog_id: i64,
     pub skipped: Vec<String>,
+    pub media_without_details: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,4 +69,5 @@ pub struct UpdatePreview {
     pub deleted_folders: u64,
     pub unchanged: u64,
     pub tags_to_backfill: u64,
+    pub media_without_details: u64,
 }

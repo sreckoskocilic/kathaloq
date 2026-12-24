@@ -11,7 +11,7 @@ Tauri 2 + Svelte 5 + Rust. Developed on macOS; the code is platform-agnostic and
 
 - [Node.js](https://nodejs.org/) 24 or 26
 - [Rust](https://www.rust-lang.org/tools/install) 1.99+ (edition 2024)
-- [FFmpeg](https://ffmpeg.org/) (`brew install ffmpeg`): its `ffprobe` reads durations, bitrates, tags and video details of media files
+- Optional: [FFmpeg](https://ffmpeg.org/) (`brew install ffmpeg`) for media details
 - Tauri system dependencies: [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 macOS also needs `xcode-select --install`. Debian/Ubuntu:

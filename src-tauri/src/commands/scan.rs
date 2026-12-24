@@ -5,8 +5,8 @@ use tauri::State;
 use crate::db::{self, Database};
 use crate::models::{ScanResult, UpdatePreview};
 use crate::scanner::{
-    WalkPolicy, apply_update_entries, index_entries, now_secs, preview_update_entries, walk_disk,
-    walk_disk_lenient,
+    WalkPolicy, apply_update_entries, find_ffprobe, index_entries, now_secs,
+    preview_update_entries, walk_disk, walk_disk_lenient,
 };
 
 #[tauri::command]
@@ -37,17 +37,19 @@ pub(super) fn create_catalog(
     scanned_at: i64,
 ) -> Result<ScanResult, String> {
     let (entries, skipped) = walk_disk_lenient(root)?;
+    let ffprobe = find_ffprobe();
     let root_str = root.to_string_lossy().to_string();
 
     let mut conn = db.lock();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let catalog_id =
         db::insert_catalog(&tx, name, &root_str, scanned_at).map_err(|e| e.to_string())?;
-    index_entries(&tx, catalog_id, &entries)?;
+    let media_without_details = index_entries(&tx, catalog_id, &entries, ffprobe.as_deref())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(ScanResult {
         catalog_id,
         skipped,
+        media_without_details,
     })
 }
 
