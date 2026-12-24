@@ -3,16 +3,20 @@
   import * as api from "../services/tauri";
   import { withoutDetailsMessage } from "../stores/notify";
 
-  export let catalog: Catalog;
-  export let onComplete: () => void;
-  export let onClose: () => void;
+  interface Props {
+    catalog: Catalog;
+    onComplete: () => void;
+    onClose: () => void;
+  }
+
+  let { catalog, onComplete, onClose }: Props = $props();
 
   type Step = "ready" | "scanning" | "preview" | "applying" | "done" | "error";
 
-  let step: Step = "ready";
-  let preview: UpdatePreview | null = null;
-  let result: UpdatePreview | null = null;
-  let errorMsg = "";
+  let step: Step = $state("ready");
+  let preview = $state.raw<UpdatePreview | null>(null);
+  let result = $state.raw<UpdatePreview | null>(null);
+  let errorMsg = $state("");
 
   async function scanForChanges() {
     step = "scanning";
@@ -53,26 +57,25 @@
     if (e.key === "Escape") requestClose();
   }
 
-  $: hasChanges = preview
-    ? preview.added > 0 ||
-      preview.updated > 0 ||
-      preview.deleted_files > 0 ||
-      preview.deleted_folders > 0 ||
-      preview.tags_to_backfill > 0
-    : false;
+  let hasChanges = $derived(
+    preview
+      ? preview.added > 0 ||
+          preview.updated > 0 ||
+          preview.deleted_files > 0 ||
+          preview.deleted_folders > 0 ||
+          preview.tags_to_backfill > 0
+      : false
+  );
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="overlay" on:click={requestClose} role="presentation">
-  <div
-    class="modal"
-    on:click|stopPropagation
-    on:keydown={handleKeydown}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
+<div
+  class="overlay"
+  onclick={(e) => e.target === e.currentTarget && requestClose()}
+  role="presentation"
+>
+  <div class="modal" role="dialog" aria-modal="true" tabindex="-1">
     <h3 class="title">Update Catalog</h3>
 
     <div class="catalog-info">
@@ -87,8 +90,8 @@
     {#if step === "ready"}
       <p class="hint">Scan the original path for changes since last import.</p>
       <div class="actions">
-        <button class="btn btn-secondary" on:click={onClose}>Close</button>
-        <button class="btn btn-primary" on:click={scanForChanges}>Scan for Changes</button>
+        <button class="btn btn-secondary" onclick={onClose}>Close</button>
+        <button class="btn btn-primary" onclick={scanForChanges}>Scan for Changes</button>
       </div>
     {:else if step === "scanning"}
       <div class="status">
@@ -99,21 +102,23 @@
       <div class="preview-stats">
         <div class="stat-row">
           <span class="stat-label">Added files:</span>
-          <span class="stat-value" class:has-change={preview.added > 0}>{preview.added}</span>
+          <span class={["stat-value", { "has-change": preview.added > 0 }]}>{preview.added}</span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Updated files:</span>
-          <span class="stat-value" class:has-change={preview.updated > 0}>{preview.updated}</span>
+          <span class={["stat-value", { "has-change": preview.updated > 0 }]}>
+            {preview.updated}
+          </span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Deleted files:</span>
-          <span class="stat-value" class:has-change={preview.deleted_files > 0}>
+          <span class={["stat-value", { "has-change": preview.deleted_files > 0 }]}>
             {preview.deleted_files}
           </span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Deleted folders:</span>
-          <span class="stat-value" class:has-change={preview.deleted_folders > 0}>
+          <span class={["stat-value", { "has-change": preview.deleted_folders > 0 }]}>
             {preview.deleted_folders}
           </span>
         </div>
@@ -136,13 +141,13 @@
       {#if hasChanges}
         <p class="hint">Apply these changes to the catalog?</p>
         <div class="actions">
-          <button class="btn btn-secondary" on:click={onClose}>Cancel</button>
-          <button class="btn btn-primary" on:click={applyChanges}>Update</button>
+          <button class="btn btn-secondary" onclick={onClose}>Cancel</button>
+          <button class="btn btn-primary" onclick={applyChanges}>Update</button>
         </div>
       {:else}
         <p class="hint no-changes">Catalog is up to date.</p>
         <div class="actions">
-          <button class="btn btn-primary" on:click={onClose}>Close</button>
+          <button class="btn btn-primary" onclick={onClose}>Close</button>
         </div>
       {/if}
     {:else if step === "applying"}
@@ -154,17 +159,19 @@
       <div class="preview-stats">
         <div class="stat-row">
           <span class="stat-label">Added:</span>
-          <span class="stat-value" class:has-change={result.added > 0}>{result.added}</span>
+          <span class={["stat-value", { "has-change": result.added > 0 }]}>{result.added}</span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Updated:</span>
-          <span class="stat-value" class:has-change={result.updated > 0}>{result.updated}</span>
+          <span class={["stat-value", { "has-change": result.updated > 0 }]}>{result.updated}</span>
         </div>
         <div class="stat-row">
           <span class="stat-label">Deleted:</span>
           <span
-            class="stat-value"
-            class:has-change={result.deleted_files + result.deleted_folders > 0}
+            class={[
+              "stat-value",
+              { "has-change": result.deleted_files + result.deleted_folders > 0 },
+            ]}
           >
             {result.deleted_files + result.deleted_folders}
           </span>
@@ -179,12 +186,12 @@
       {/if}
       <p class="hint success">Catalog updated successfully.</p>
       <div class="actions">
-        <button class="btn btn-primary" on:click={handleDone}>Done</button>
+        <button class="btn btn-primary" onclick={handleDone}>Done</button>
       </div>
     {:else if step === "error"}
       <p class="error">{errorMsg}</p>
       <div class="actions">
-        <button class="btn btn-secondary" on:click={onClose}>Close</button>
+        <button class="btn btn-secondary" onclick={onClose}>Close</button>
       </div>
     {/if}
   </div>

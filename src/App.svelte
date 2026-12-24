@@ -20,7 +20,6 @@
     searchQuery,
     searchTruncated,
     mediaFilter,
-    activeCatalog,
     bumpCatalogVersion,
   } from "./lib/stores/catalog";
   import { theme } from "./lib/stores/theme";
@@ -30,10 +29,10 @@
   import { cycleSection, focusSection } from "./lib/services/keynav";
   import type { FileEntry, BreadcrumbItem, Catalog } from "./lib/types";
 
-  let showAddModal = false;
-  let showSettings = false;
-  let deleteTarget: Catalog | null = null;
-  let updateTarget: Catalog | null = null;
+  let showAddModal = $state(false);
+  let showSettings = $state(false);
+  let deleteTarget = $state.raw<Catalog | null>(null);
+  let updateTarget = $state.raw<Catalog | null>(null);
 
   onMount(async () => {
     document.documentElement.setAttribute("data-theme", $theme);
@@ -98,20 +97,6 @@
       }
     } catch (e) {
       notifyError("Failed to delete catalog", e);
-    }
-  }
-
-  $: {
-    const filter = $mediaFilter;
-    const query = $searchQuery;
-    const catalogId = $activeCatalogId;
-    const crumbs = $breadcrumbs;
-
-    if (query && catalogId !== null) {
-      performSearch(catalogId, query);
-    } else if (catalogId !== null) {
-      const parentId = crumbs[crumbs.length - 1]?.id ?? null;
-      loadChildren(catalogId, parentId, filter);
     }
   }
 
@@ -189,9 +174,9 @@
     $breadcrumbs = $breadcrumbs.slice(0, -1);
   }
 
-  let removeTargets: FileEntry[] = [];
-  let infoTargets: FileEntry[] = [];
-  let selectedEntries: FileEntry[] = [];
+  let removeTargets = $state.raw<FileEntry[]>([]);
+  let infoTargets = $state.raw<FileEntry[]>([]);
+  let selectedEntries = $state.raw<FileEntry[]>([]);
 
   function handleRemoveEntries(entries: FileEntry[]) {
     removeTargets = entries;
@@ -240,9 +225,22 @@
       }
     }
   }
+  $effect.pre(() => {
+    const filter = $mediaFilter;
+    const query = $searchQuery;
+    const catalogId = $activeCatalogId;
+    const crumbs = $breadcrumbs;
+
+    if (query && catalogId !== null) {
+      performSearch(catalogId, query);
+    } else if (catalogId !== null) {
+      const parentId = crumbs[crumbs.length - 1]?.id ?? null;
+      loadChildren(catalogId, parentId, filter);
+    }
+  });
 </script>
 
-<svelte:window on:keydown={handleGlobalKeydown} />
+<svelte:window onkeydown={handleGlobalKeydown} />
 
 <div class="app-layout">
   <Sidebar

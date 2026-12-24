@@ -1,24 +1,25 @@
 <script lang="ts">
-  export let message: string;
-  export let onConfirm: () => void;
-  export let onCancel: () => void;
+  interface Props {
+    message: string;
+    onConfirm: () => void;
+    onCancel: () => void;
+  }
+
+  let { message, onConfirm, onCancel }: Props = $props();
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") onCancel();
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="overlay" on:click={onCancel} role="presentation">
-  <div
-    class="modal"
-    on:click|stopPropagation
-    on:keydown={handleKeydown}
-    role="alertdialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
+<div
+  class="overlay"
+  onclick={(e) => e.target === e.currentTarget && onCancel()}
+  role="presentation"
+>
+  <div class="modal" role="alertdialog" aria-modal="true" tabindex="-1">
     <div class="icon-wrap">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
         <path
@@ -37,8 +38,8 @@
     </div>
     <p class="message">{message}</p>
     <div class="actions">
-      <button class="btn btn-cancel" on:click={onCancel}>Cancel</button>
-      <button class="btn btn-confirm" on:click={onConfirm}>Confirm</button>
+      <button class="btn btn-cancel" onclick={onCancel}>Cancel</button>
+      <button class="btn btn-confirm" onclick={onConfirm}>Confirm</button>
     </div>
   </div>
 </div>

@@ -15,19 +15,23 @@
   import { notifyError } from "../stores/notify";
   import type { FileEntry, FolderStats, MediaTags } from "../types";
 
-  export let entries: FileEntry[];
-  export let catalogId: number;
-  export let onClose: () => void;
+  interface Props {
+    entries: FileEntry[];
+    catalogId: number;
+    onClose: () => void;
+  }
 
-  let folderStats: FolderStats | null = null;
-  let bulkStats: FolderStats | null = null;
-  let mediaTags: MediaTags | null = null;
-  let bulkMediaTags: MediaTags[] = [];
-  let loading = true;
+  let { entries, catalogId, onClose }: Props = $props();
 
-  $: isSingle = entries.length === 1;
-  $: entry = entries[0];
-  $: isMulti = entries.length > 1;
+  let folderStats = $state.raw<FolderStats | null>(null);
+  let bulkStats = $state.raw<FolderStats | null>(null);
+  let mediaTags = $state.raw<MediaTags | null>(null);
+  let bulkMediaTags = $state.raw<MediaTags[]>([]);
+  let loading = $state(true);
+
+  let isSingle = $derived(entries.length === 1);
+  let entry = $derived(entries[0]);
+  let isMulti = $derived(entries.length > 1);
 
   onMount(async () => {
     const promises: Promise<void>[] = [];
@@ -90,37 +94,36 @@
     return defined.every((v) => v === first) ? first : null;
   }
 
-  $: multiExtension = isMulti
-    ? getCommonValue(entries.filter((e) => !e.is_dir).map((e) => e.extension))
-    : null;
+  let multiExtension = $derived(
+    isMulti ? getCommonValue(entries.filter((e) => !e.is_dir).map((e) => e.extension)) : null
+  );
 
-  $: multiFileCount = entries.filter((e) => !e.is_dir).length;
-  $: multiFolderCount = entries.filter((e) => e.is_dir).length;
-  $: multiDirectSize = entries.filter((e) => !e.is_dir).reduce((sum, e) => sum + e.size, 0);
+  let multiFileCount = $derived(entries.filter((e) => !e.is_dir).length);
+  let multiFolderCount = $derived(entries.filter((e) => e.is_dir).length);
+  let multiDirectSize = $derived(
+    entries.filter((e) => !e.is_dir).reduce((sum, e) => sum + e.size, 0)
+  );
 
-  $: commonArtist =
-    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.artist)) : null;
-  $: commonAlbum =
-    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.album)) : null;
-  $: commonGenre =
-    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.genre)) : null;
-  $: commonYear =
-    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.year)) : null;
-  $: totalDuration = bulkMediaTags.reduce((sum, t) => sum + (t.duration_secs ?? 0), 0);
-  $: hasMultiMediaTags = bulkMediaTags.some(hasMediaInfo);
+  let commonArtist = $derived(
+    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.artist)) : null
+  );
+  let commonAlbum = $derived(
+    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.album)) : null
+  );
+  let commonGenre = $derived(
+    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.genre)) : null
+  );
+  let commonYear = $derived(
+    bulkMediaTags.length > 0 ? getCommonValue(bulkMediaTags.map((t) => t.year)) : null
+  );
+  let totalDuration = $derived(bulkMediaTags.reduce((sum, t) => sum + (t.duration_secs ?? 0), 0));
+  let hasMultiMediaTags = $derived(bulkMediaTags.some(hasMediaInfo));
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="overlay" on:click={onClose} role="presentation">
-  <div
-    class="modal"
-    on:click|stopPropagation
-    on:keydown={handleKeydown}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
+<div class="overlay" onclick={(e) => e.target === e.currentTarget && onClose()} role="presentation">
+  <div class="modal" role="dialog" aria-modal="true" tabindex="-1">
     {#if isSingle}
       <div class="info-header">
         <span class="info-icon" style:color={getFileColor(entry.extension, entry.is_dir)}>
@@ -179,98 +182,100 @@
             <span class="info-value muted">Calculating...</span>
           </div>
         {:else if entry.is_dir && folderStats}
-          {@const stats = folderStats}
           <div class="info-divider"></div>
           <div class="info-row">
             <span class="info-label">Files</span>
-            <span class="info-value">{stats?.file_count.toLocaleString()}</span>
+            <span class="info-value">{folderStats?.file_count.toLocaleString()}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Folders</span>
-            <span class="info-value">{stats?.folder_count.toLocaleString()}</span>
+            <span class="info-value">{folderStats?.folder_count.toLocaleString()}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Total Size</span>
-            <span class="info-value">{formatSize(stats?.total_size)}</span>
+            <span class="info-value">{formatSize(folderStats?.total_size)}</span>
           </div>
         {/if}
 
         {#if !entry.is_dir && hasMediaInfo(mediaTags) && !loading}
-          {@const tags = mediaTags}
           <div class="info-divider"></div>
           <div class="section-title">Media Info</div>
 
-          {#if tags?.title}
+          {#if mediaTags?.title}
             <div class="info-row">
               <span class="info-label">Title</span>
-              <span class="info-value">{tags?.title}</span>
+              <span class="info-value">{mediaTags?.title}</span>
             </div>
           {/if}
-          {#if tags?.artist}
+          {#if mediaTags?.artist}
             <div class="info-row">
               <span class="info-label">Artist</span>
-              <span class="info-value">{tags?.artist}</span>
+              <span class="info-value">{mediaTags?.artist}</span>
             </div>
           {/if}
-          {#if tags?.album}
+          {#if mediaTags?.album}
             <div class="info-row">
               <span class="info-label">Album</span>
-              <span class="info-value">{tags?.album}</span>
+              <span class="info-value">{mediaTags?.album}</span>
             </div>
           {/if}
-          {#if tags?.genre}
+          {#if mediaTags?.genre}
             <div class="info-row">
               <span class="info-label">Genre</span>
-              <span class="info-value">{tags?.genre}</span>
+              <span class="info-value">{mediaTags?.genre}</span>
             </div>
           {/if}
-          {#if tags?.year}
+          {#if mediaTags?.year}
             <div class="info-row">
               <span class="info-label">Year</span>
-              <span class="info-value">{tags?.year}</span>
+              <span class="info-value">{mediaTags?.year}</span>
             </div>
           {/if}
-          {#if tags?.track_number}
+          {#if mediaTags?.track_number}
             <div class="info-row">
               <span class="info-label">Track</span>
-              <span class="info-value">{tags?.track_number}</span>
+              <span class="info-value">{mediaTags?.track_number}</span>
             </div>
           {/if}
-          {#if tags?.duration_secs}
+          {#if mediaTags?.duration_secs}
             <div class="info-row">
               <span class="info-label">Duration</span>
-              <span class="info-value">{formatDuration(tags?.duration_secs)}</span>
+              <span class="info-value">{formatDuration(mediaTags?.duration_secs)}</span>
             </div>
           {/if}
-          {#if tags?.bitrate}
+          {#if mediaTags?.bitrate}
             <div class="info-row">
               <span class="info-label">Bitrate</span>
-              <span class="info-value">{formatBitrate(tags?.bitrate)}</span>
+              <span class="info-value">{formatBitrate(mediaTags?.bitrate)}</span>
             </div>
           {/if}
-          {#if tags?.video_codec}
+          {#if mediaTags?.video_codec}
             <div class="info-row">
               <span class="info-label">Video format</span>
-              <span class="info-value">{formatCodec(tags?.video_codec)}</span>
+              <span class="info-value">{formatCodec(mediaTags?.video_codec)}</span>
             </div>
           {/if}
-          {#if tags?.fps}
+          {#if mediaTags?.fps}
             <div class="info-row">
               <span class="info-label">FPS</span>
-              <span class="info-value">{formatFps(tags?.fps)}</span>
+              <span class="info-value">{formatFps(mediaTags?.fps)}</span>
             </div>
           {/if}
-          {#if tags?.sample_rate}
+          {#if mediaTags?.sample_rate}
             <div class="info-row">
               <span class="info-label">Sample Rate</span>
-              <span class="info-value">{formatSampleRate(tags?.sample_rate)}</span>
+              <span class="info-value">{formatSampleRate(mediaTags?.sample_rate)}</span>
             </div>
           {/if}
-          {#if tags?.channels}
+          {#if mediaTags?.channels}
             <div class="info-row">
               <span class="info-label">Channels</span>
               <span class="info-value">
-                {tags?.channels === 1 ? "Mono" : tags?.channels === 2 ? "Stereo" : tags?.channels}
+                {mediaTags?.channels === 1
+                  ? "Mono"
+                  : mediaTags?.channels === 2
+                    ? "Stereo"
+                    : mediaTags?.channels}
               </span>
             </div>
           {/if}
@@ -330,20 +335,19 @@
             <span class="info-value muted">Calculating...</span>
           </div>
         {:else if bulkStats}
-          {@const stats = bulkStats}
           <div class="info-row">
             <span class="info-label">Total Files</span>
-            <span class="info-value">{stats?.file_count.toLocaleString()}</span>
+            <span class="info-value">{bulkStats?.file_count.toLocaleString()}</span>
           </div>
-          {#if stats?.folder_count > 0}
+          {#if bulkStats?.folder_count > 0}
             <div class="info-row">
               <span class="info-label">Total Folders</span>
-              <span class="info-value">{stats?.folder_count.toLocaleString()}</span>
+              <span class="info-value">{bulkStats?.folder_count.toLocaleString()}</span>
             </div>
           {/if}
           <div class="info-row">
             <span class="info-label">Total Size</span>
-            <span class="info-value">{formatSize(stats?.total_size)}</span>
+            <span class="info-value">{formatSize(bulkStats?.total_size)}</span>
           </div>
         {:else}
           <div class="info-row">
@@ -411,7 +415,7 @@
     {/if}
 
     <div class="actions">
-      <button class="btn btn-primary" on:click={onClose}>Close</button>
+      <button class="btn btn-primary" onclick={onClose}>Close</button>
     </div>
   </div>
 </div>

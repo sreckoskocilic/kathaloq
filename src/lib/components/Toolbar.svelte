@@ -3,17 +3,23 @@
   import { focusSection } from "../services/keynav";
   import type { BreadcrumbItem, MediaFilter } from "../types";
 
-  export let onNavigate: (item: BreadcrumbItem) => void;
-  export let onGoUp: () => void = () => {};
+  interface Props {
+    onNavigate: (item: BreadcrumbItem) => void;
+    onGoUp?: () => void;
+  }
 
-  let searchInput = "";
+  let { onNavigate, onGoUp = () => {} }: Props = $props();
+
+  let searchInput = $state("");
   let searchTimeout: ReturnType<typeof setTimeout>;
   let pushedQuery = "";
 
-  $: if ($searchQuery !== pushedQuery) {
-    pushedQuery = $searchQuery;
-    searchInput = $searchQuery;
-  }
+  $effect.pre(() => {
+    if ($searchQuery !== pushedQuery) {
+      pushedQuery = $searchQuery;
+      searchInput = $searchQuery;
+    }
+  });
 
   function onSearchInput() {
     clearTimeout(searchTimeout);
@@ -43,13 +49,13 @@
     if (e.key === "ArrowDown" && focusSection("files")) e.preventDefault();
   }
 
-  $: canGoBack = $breadcrumbs.length > 0;
-  $: canGoUp = $breadcrumbs.length > 0;
+  let canGoBack = $derived($breadcrumbs.length > 0);
+  let canGoUp = $derived($breadcrumbs.length > 0);
 </script>
 
 <div class="navbar">
   <div class="nav-buttons">
-    <button class="nav-btn" disabled={!canGoBack} on:click={goBack} title="Back">
+    <button class="nav-btn" disabled={!canGoBack} onclick={goBack} title="Back">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
         <path
           d="M10 3L5 8l5 5"
@@ -60,7 +66,7 @@
         />
       </svg>
     </button>
-    <button class="nav-btn" disabled={!canGoUp} on:click={onGoUp} title="Up">
+    <button class="nav-btn" disabled={!canGoUp} onclick={onGoUp} title="Up">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
         <path
           d="M3 10l5-5 5 5"
@@ -78,7 +84,7 @@
       <div class="address-segments">
         <button
           class="segment"
-          on:click={() => onNavigate({ id: null, name: $activeCatalog?.name ?? "" })}
+          onclick={() => onNavigate({ id: null, name: $activeCatalog?.name ?? "" })}
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
             <path
@@ -101,7 +107,7 @@
               />
             </svg>
           </span>
-          <button class="segment" on:click={() => onNavigate(item)}>
+          <button class="segment" onclick={() => onNavigate(item)}>
             <span>{item.name}</span>
           </button>
         {/each}
@@ -114,9 +120,8 @@
   {#if $activeCatalog}
     <div class="filter-buttons">
       <button
-        class="filter-btn"
-        class:active={$mediaFilter === "audio"}
-        on:click={() => toggleFilter("audio")}
+        class={["filter-btn", { active: $mediaFilter === "audio" }]}
+        onclick={() => toggleFilter("audio")}
         title="Filter audio files"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
@@ -127,9 +132,8 @@
         <span>Audio</span>
       </button>
       <button
-        class="filter-btn"
-        class:active={$mediaFilter === "video"}
-        on:click={() => toggleFilter("video")}
+        class={["filter-btn", { active: $mediaFilter === "video" }]}
+        onclick={() => toggleFilter("video")}
         title="Filter video files"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
@@ -160,8 +164,8 @@
           type="text"
           placeholder="Search"
           bind:value={searchInput}
-          on:input={onSearchInput}
-          on:keydown={handleSearchKeydown}
+          oninput={onSearchInput}
+          onkeydown={handleSearchKeydown}
           data-nav-item
         />
       </div>

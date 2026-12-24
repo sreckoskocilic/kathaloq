@@ -6,7 +6,11 @@
   import { notifyError } from "../stores/notify";
   import type { Theme } from "../types";
 
-  export let onClose: () => void;
+  interface Props {
+    onClose: () => void;
+  }
+
+  let { onClose }: Props = $props();
 
   const themes: { id: Theme; label: string; desc: string }[] = [
     { id: "deep-void", label: "Deep Void", desc: "Near-black, electric blue" },
@@ -14,7 +18,7 @@
     { id: "sage", label: "Sage", desc: "Earthy olive green" },
   ];
 
-  let appVersion = "";
+  let appVersion = $state("");
   onMount(async () => {
     try {
       appVersion = await getAppVersion();
@@ -23,10 +27,10 @@
     }
   });
 
-  let showLicenses = false;
-  let licensesHtml = "";
-  let licensesLoading = false;
-  let licensesFailed = false;
+  let showLicenses = $state(false);
+  let licensesHtml = $state("");
+  let licensesLoading = $state(false);
+  let licensesFailed = $state(false);
 
   async function openLicenses() {
     showLicenses = true;
@@ -53,20 +57,13 @@
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="overlay" on:click={onClose} role="presentation">
-  <div
-    class="modal"
-    on:click|stopPropagation
-    on:keydown={handleKeydown}
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-  >
+<div class="overlay" onclick={(e) => e.target === e.currentTarget && onClose()} role="presentation">
+  <div class="modal" role="dialog" aria-modal="true" tabindex="-1">
     <div class="modal-header">
       <h2>Settings</h2>
-      <button class="btn-close-x" on:click={onClose} aria-label="Close">
+      <button class="btn-close-x" onclick={onClose} aria-label="Close">
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
           <path
             d="M3 3l8 8M11 3l-8 8"
@@ -83,9 +80,8 @@
       <div class="theme-grid">
         {#each themes as t (t.id)}
           <button
-            class="theme-option"
-            class:active={$theme === t.id}
-            on:click={() => theme.set(t.id)}
+            class={["theme-option", { active: $theme === t.id }]}
+            onclick={() => theme.set(t.id)}
           >
             <div class="theme-preview" data-theme-preview={t.id}></div>
             <span class="theme-label">{t.label}</span>
@@ -104,7 +100,7 @@
               type="checkbox"
               checked={col.visible}
               disabled={col.id === "name"}
-              on:change={() => toggleColumn(col.id)}
+              onchange={() => toggleColumn(col.id)}
             />
             <span class="toggle-label">{col.label}</span>
             {#if col.id === "name"}
@@ -118,28 +114,25 @@
     <section>
       <h3>About</h3>
       <p class="app-version">Kathaloq {appVersion ? `v${appVersion}` : ""}</p>
-      <button class="btn-licenses" on:click={openLicenses}>Open Source Licenses</button>
+      <button class="btn-licenses" onclick={openLicenses}>Open Source Licenses</button>
     </section>
 
     <div class="actions">
-      <button class="btn-done" on:click={onClose}>Done</button>
+      <button class="btn-done" onclick={onClose}>Done</button>
     </div>
   </div>
 </div>
 
 {#if showLicenses}
-  <div class="overlay licenses-overlay" on:click={closeLicenses} role="presentation">
-    <div
-      class="licenses-modal"
-      on:click|stopPropagation
-      on:keydown={handleKeydown}
-      role="dialog"
-      aria-modal="true"
-      tabindex="-1"
-    >
+  <div
+    class="overlay licenses-overlay"
+    onclick={(e) => e.target === e.currentTarget && closeLicenses()}
+    role="presentation"
+  >
+    <div class="licenses-modal" role="dialog" aria-modal="true" tabindex="-1">
       <div class="modal-header">
         <h2>Open Source Licenses</h2>
-        <button class="btn-close-x" on:click={closeLicenses} aria-label="Close">
+        <button class="btn-close-x" onclick={closeLicenses} aria-label="Close">
           <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
             <path
               d="M3 3l8 8M11 3l-8 8"

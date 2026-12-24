@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { afterUpdate } from "svelte";
+  import { untrack } from "svelte";
   import {
     formatSize,
     formatDate,
@@ -17,36 +17,30 @@
   import { catalogVersion } from "../stores/catalog";
   import type { FileEntry, FolderStats, MediaTags } from "../types";
 
-  export let entries: FileEntry[];
-  export let catalogId: number;
+  interface Props {
+    entries: FileEntry[];
+    catalogId: number;
+  }
 
-  let folderStats: FolderStats | null = null;
-  let mediaTags: MediaTags | null = null;
-  let loading = false;
-  let lastLoadKey = "";
+  let { entries, catalogId }: Props = $props();
+
+  let folderStats = $state.raw<FolderStats | null>(null);
+  let mediaTags = $state.raw<MediaTags | null>(null);
+  let loading = $state(false);
   let loadGeneration = 0;
 
-  $: isSingle = entries.length === 1;
-  $: entry = entries[0];
-  $: isMulti = entries.length > 1;
+  const isSingle = $derived(entries.length === 1);
+  const entry = $derived(entries[0]);
+  const isMulti = $derived(entries.length > 1);
 
-  afterUpdate(() => {
-    // catalogVersion in the key so a rescan/remove busts the memo even if the same ids stay selected (M-6).
-    const loadKey =
-      entries.length > 0 && catalogId
-        ? `${$catalogVersion}:${catalogId}:${entries.map((e) => e.id).join(",")}`
-        : "";
+  const loadKey = $derived(
+    entries.length > 0
+      ? `${$catalogVersion}:${catalogId}:${entries.map((e) => e.id).join(",")}`
+      : ""
+  );
 
-    if (loadKey === lastLoadKey) return;
-    lastLoadKey = loadKey;
-
-    if (!loadKey) {
-      folderStats = null;
-      mediaTags = null;
-      return;
-    }
-
-    loadDetails(catalogId, entries);
+  $effect(() => {
+    if (loadKey) untrack(() => loadDetails(catalogId, entries));
   });
 
   async function loadDetails(catId: number, items: FileEntry[]) {
@@ -78,9 +72,11 @@
     loading = false;
   }
 
-  $: multiFileCount = isMulti ? entries.filter((e) => !e.is_dir).length : 0;
-  $: multiFolderCount = isMulti ? entries.filter((e) => e.is_dir).length : 0;
-  $: multiSize = isMulti ? entries.filter((e) => !e.is_dir).reduce((s, e) => s + e.size, 0) : 0;
+  const multiFileCount = $derived(isMulti ? entries.filter((e) => !e.is_dir).length : 0);
+  const multiFolderCount = $derived(isMulti ? entries.filter((e) => e.is_dir).length : 0);
+  const multiSize = $derived(
+    isMulti ? entries.filter((e) => !e.is_dir).reduce((s, e) => s + e.size, 0) : 0
+  );
 </script>
 
 <aside class="preview-panel" style:width="{$panelWidths.preview}px">
@@ -152,103 +148,101 @@
       {/if}
 
       {#if entry.is_dir && folderStats}
-        {@const stats = folderStats}
         <div class="info-section">
           <div class="section-header">Contents</div>
           <div class="info-row">
             <span class="info-label">Files</span>
-            <span class="info-value">{stats?.file_count.toLocaleString()}</span>
+            <span class="info-value">{folderStats?.file_count.toLocaleString()}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Folders</span>
-            <span class="info-value">{stats?.folder_count.toLocaleString()}</span>
+            <span class="info-value">{folderStats?.folder_count.toLocaleString()}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Total size</span>
-            <span class="info-value">{formatSize(stats?.total_size)}</span>
+            <span class="info-value">{formatSize(folderStats?.total_size)}</span>
           </div>
         </div>
       {/if}
 
       {#if !entry.is_dir && hasMediaInfo(mediaTags)}
-        {@const tags = mediaTags}
         <div class="info-section">
           <div class="section-header">Media</div>
-          {#if tags?.title}
+          {#if mediaTags?.title}
             <div class="info-row">
               <span class="info-label">Title</span>
-              <span class="info-value">{tags?.title}</span>
+              <span class="info-value">{mediaTags?.title}</span>
             </div>
           {/if}
-          {#if tags?.artist}
+          {#if mediaTags?.artist}
             <div class="info-row">
               <span class="info-label">Artist</span>
-              <span class="info-value">{tags?.artist}</span>
+              <span class="info-value">{mediaTags?.artist}</span>
             </div>
           {/if}
-          {#if tags?.album}
+          {#if mediaTags?.album}
             <div class="info-row">
               <span class="info-label">Album</span>
-              <span class="info-value">{tags?.album}</span>
+              <span class="info-value">{mediaTags?.album}</span>
             </div>
           {/if}
-          {#if tags?.genre}
+          {#if mediaTags?.genre}
             <div class="info-row">
               <span class="info-label">Genre</span>
-              <span class="info-value">{tags?.genre}</span>
+              <span class="info-value">{mediaTags?.genre}</span>
             </div>
           {/if}
-          {#if tags?.year}
+          {#if mediaTags?.year}
             <div class="info-row">
               <span class="info-label">Year</span>
-              <span class="info-value">{tags?.year}</span>
+              <span class="info-value">{mediaTags?.year}</span>
             </div>
           {/if}
-          {#if tags?.track_number}
+          {#if mediaTags?.track_number}
             <div class="info-row">
               <span class="info-label">Track</span>
-              <span class="info-value">{tags?.track_number}</span>
+              <span class="info-value">{mediaTags?.track_number}</span>
             </div>
           {/if}
-          {#if tags?.duration_secs}
+          {#if mediaTags?.duration_secs}
             <div class="info-row">
               <span class="info-label">Duration</span>
-              <span class="info-value">{formatDuration(tags?.duration_secs)}</span>
+              <span class="info-value">{formatDuration(mediaTags?.duration_secs)}</span>
             </div>
           {/if}
-          {#if tags?.bitrate}
+          {#if mediaTags?.bitrate}
             <div class="info-row">
               <span class="info-label">Bitrate</span>
-              <span class="info-value">{formatBitrate(tags?.bitrate)}</span>
+              <span class="info-value">{formatBitrate(mediaTags?.bitrate)}</span>
             </div>
           {/if}
-          {#if tags?.video_codec}
+          {#if mediaTags?.video_codec}
             <div class="info-row">
               <span class="info-label">Video format</span>
-              <span class="info-value">{formatCodec(tags?.video_codec)}</span>
+              <span class="info-value">{formatCodec(mediaTags?.video_codec)}</span>
             </div>
           {/if}
-          {#if tags?.fps}
+          {#if mediaTags?.fps}
             <div class="info-row">
               <span class="info-label">FPS</span>
-              <span class="info-value">{formatFps(tags?.fps)}</span>
+              <span class="info-value">{formatFps(mediaTags?.fps)}</span>
             </div>
           {/if}
-          {#if tags?.sample_rate}
+          {#if mediaTags?.sample_rate}
             <div class="info-row">
               <span class="info-label">Sample rate</span>
-              <span class="info-value">{formatSampleRate(tags?.sample_rate)}</span>
+              <span class="info-value">{formatSampleRate(mediaTags?.sample_rate)}</span>
             </div>
           {/if}
-          {#if tags?.channels}
+          {#if mediaTags?.channels}
             <div class="info-row">
               <span class="info-label">Channels</span>
               <span class="info-value">
-                {tags?.channels === 1
+                {mediaTags?.channels === 1
                   ? "Mono"
-                  : tags?.channels === 2
+                  : mediaTags?.channels === 2
                     ? "Stereo"
-                    : String(tags?.channels)}
+                    : String(mediaTags?.channels)}
               </span>
             </div>
           {/if}
@@ -298,22 +292,21 @@
           <span class="loading-text">Loading...</span>
         </div>
       {:else if folderStats}
-        {@const stats = folderStats}
         <div class="info-section">
           <div class="section-header">Total contents</div>
           <div class="info-row">
             <span class="info-label">All files</span>
-            <span class="info-value">{stats?.file_count.toLocaleString()}</span>
+            <span class="info-value">{folderStats?.file_count.toLocaleString()}</span>
           </div>
-          {#if stats?.folder_count > 0}
+          {#if folderStats?.folder_count > 0}
             <div class="info-row">
               <span class="info-label">All folders</span>
-              <span class="info-value">{stats?.folder_count.toLocaleString()}</span>
+              <span class="info-value">{folderStats?.folder_count.toLocaleString()}</span>
             </div>
           {/if}
           <div class="info-row">
             <span class="info-label">Total size</span>
-            <span class="info-value">{formatSize(stats?.total_size)}</span>
+            <span class="info-value">{formatSize(folderStats?.total_size)}</span>
           </div>
         </div>
       {/if}

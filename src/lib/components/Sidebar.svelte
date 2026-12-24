@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { get } from "svelte/store";
   import { catalogs, activeCatalogId, catalogVersion, breadcrumbs } from "../stores/catalog";
   import { sidebarState } from "../stores/sidebar";
@@ -11,28 +11,26 @@
   import { ARROW_DELTA, focusItem, moveItem } from "../services/keynav";
   import type { BreadcrumbItem, Catalog, FileEntry } from "../types";
 
-  export let onAddCatalog: () => void;
+  interface Props {
+    onAddCatalog: () => void;
+    onSelectFolder: (
+      catalogId: number,
+      folder: { id: number; name: string } | null,
+      path?: BreadcrumbItem[]
+    ) => void;
+    onRequestDelete: (catalog: Catalog) => void;
+    onRequestUpdate: (catalog: Catalog) => void;
+    onOpenSettings: () => void;
+  }
 
-  export let onSelectFolder: (
-    catalogId: number,
-    folder: { id: number; name: string } | null,
-    path?: BreadcrumbItem[]
-  ) => void;
-  export let onRequestDelete: (catalog: Catalog) => void;
-  export let onRequestUpdate: (catalog: Catalog) => void;
-  export let onOpenSettings: () => void;
+  let { onAddCatalog, onSelectFolder, onRequestDelete, onRequestUpdate, onOpenSettings }: Props =
+    $props();
 
-  let expandedCatalogs: SvelteSet<number> = new SvelteSet($sidebarState.expandedCatalogIds);
-  let rootFolders: SvelteMap<number, FileEntry[]> = new SvelteMap();
-  $: selectedFolderId = $breadcrumbs.length > 0 ? $breadcrumbs[$breadcrumbs.length - 1].id : null;
+  const expandedCatalogs = new SvelteSet<number>($sidebarState.expandedCatalogIds);
+  const rootFolders = new SvelteMap<number, FileEntry[]>();
 
   let restoreAttempted = false;
   let restoreSettled = false;
-
-  $: if ($catalogs.length > 0) {
-    pruneDeadCatalogs();
-    restoreExpandedFolders();
-  }
 
   async function restoreSelection(catalogId: number) {
     activeCatalogId.set(catalogId);
@@ -67,7 +65,6 @@
     const dead = [...expandedCatalogs].filter((id) => !live.has(id));
     if (dead.length === 0) return;
     for (const id of dead) expandedCatalogs.delete(id);
-    expandedCatalogs = expandedCatalogs;
     sidebarState.update((s) => ({
       ...s,
       expandedCatalogIds: [...expandedCatalogs],
@@ -92,7 +89,7 @@
       catalogVersion.subscribe((v) => {
         if (v === lastVersion) return;
         lastVersion = v;
-        rootFolders = new SvelteMap();
+        rootFolders.clear();
         restoreExpandedFolders();
       }),
       activeCatalogId.subscribe(persistNavigation),
@@ -120,7 +117,6 @@
               (await getChildren(catalogId, null)).filter((f) => f.is_dir)
             );
             rootFolders.set(catalogId, children);
-            rootFolders = rootFolders;
           } catch (e) {
             notifyError("Failed to expand folder", e);
           }
@@ -149,7 +145,6 @@
     e.stopPropagation();
     if (expandedCatalogs.has(catalog.id)) {
       expandedCatalogs.delete(catalog.id);
-      expandedCatalogs = expandedCatalogs;
     } else {
       if (!rootFolders.has(catalog.id)) {
         try {
@@ -157,14 +152,12 @@
             (await getChildren(catalog.id, null)).filter((f) => f.is_dir)
           );
           rootFolders.set(catalog.id, children);
-          rootFolders = rootFolders;
         } catch (err) {
           notifyError("Failed to expand catalog", err);
           return;
         }
       }
       expandedCatalogs.add(catalog.id);
-      expandedCatalogs = expandedCatalogs;
     }
     persistExpanded();
   }
@@ -209,12 +202,22 @@
     e.stopPropagation();
     onRequestUpdate(catalog);
   }
+  let selectedFolderId = $derived(
+    $breadcrumbs.length > 0 ? $breadcrumbs[$breadcrumbs.length - 1].id : null
+  );
+  $effect.pre(() => {
+    if ($catalogs.length === 0) return;
+    untrack(() => {
+      pruneDeadCatalogs();
+      restoreExpandedFolders();
+    });
+  });
 </script>
 
 <aside class="sidebar" data-nav-section="sidebar" style:width="{$panelWidths.sidebar}px">
   <div class="sidebar-section-header">
     <span class="section-title">Catalogs</span>
-    <button class="header-btn" on:click={onAddCatalog} title="Add catalog">
+    <button class="header-btn" onclick={onAddCatalog} title="Add catalog">
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
         <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
       </svg>
@@ -224,17 +227,19 @@
   <div
     class="catalog-list"
     bind:this={listEl}
-    on:keydown={handleTreeKeydown}
+    onkeydown={handleTreeKeydown}
     role="tree"
     tabindex="-1"
   >
     {#each $catalogs as catalog (catalog.id)}
       <div class="catalog-group">
         <div
-          class="catalog-item"
-          class:active={$activeCatalogId === catalog.id && selectedFolderId === null}
-          on:click={() => selectCatalog(catalog)}
-          on:keydown={(e) => e.key === "Enter" && selectCatalog(catalog)}
+          class={[
+            "catalog-item",
+            { active: $activeCatalogId === catalog.id && selectedFolderId === null },
+          ]}
+          onclick={() => selectCatalog(catalog)}
+          onkeydown={(e) => e.key === "Enter" && selectCatalog(catalog)}
           role="treeitem"
           aria-selected={$activeCatalogId === catalog.id && selectedFolderId === null}
           tabindex="0"
@@ -246,15 +251,15 @@
         >
           <button
             class="expand-btn"
-            on:click={(e) => toggleCatalog(e, catalog)}
+            onclick={(e) => toggleCatalog(e, catalog)}
             tabindex="-1"
             aria-label="Expand"
           >
             <svg
+              class={{ rotated: expandedCatalogs.has(catalog.id) }}
               width="10"
               height="10"
               viewBox="0 0 10 10"
-              class:rotated={expandedCatalogs.has(catalog.id)}
             >
               <path d="M3 2l4 3-4 3z" fill="currentColor" />
             </svg>
@@ -272,7 +277,7 @@
           </div>
 
           <div class="item-actions">
-            <button class="action-btn" on:click={(e) => handleUpdateClick(e, catalog)} title="Sync">
+            <button class="action-btn" onclick={(e) => handleUpdateClick(e, catalog)} title="Sync">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                 <path
                   d="M1.5 6a4.5 4.5 0 018.18-2.6M10.5 6a4.5 4.5 0 01-8.18 2.6"
@@ -298,7 +303,7 @@
             </button>
             <button
               class="action-btn danger"
-              on:click={(e) => handleDeleteClick(e, catalog)}
+              onclick={(e) => handleDeleteClick(e, catalog)}
               title="Remove"
             >
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -348,7 +353,7 @@
   </div>
 
   <div class="sidebar-footer">
-    <button class="footer-btn" on:click={onOpenSettings} title="Settings">
+    <button class="footer-btn" onclick={onOpenSettings} title="Settings">
       <svg
         width="14"
         height="14"

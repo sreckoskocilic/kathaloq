@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { afterUpdate } from "svelte";
+  import { untrack } from "svelte";
   import { activeCatalog, currentFiles, catalogVersion, searchTruncated } from "../stores/catalog";
   import { theme } from "../stores/theme";
   import { formatSize } from "../services/format";
@@ -7,30 +7,33 @@
   import * as api from "../services/tauri";
   import type { FileEntry } from "../types";
 
-  export let selectedEntries: FileEntry[] = [];
+  interface Props {
+    selectedEntries?: FileEntry[];
+  }
 
-  $: fileCount = $currentFiles.filter((f) => !f.is_dir).length;
-  $: folderCount = $currentFiles.filter((f) => f.is_dir).length;
+  let { selectedEntries = [] }: Props = $props();
 
-  // Mirrors PreviewPanel: a folder counts its recursive contents (getBulkStats),
-  // not its 0-byte row. catalogVersion busts the memo after a mutation.
-  let selectionSize: number | null = 0;
-  let lastKey = "";
+  const fileCount = $derived($currentFiles.filter((f) => !f.is_dir).length);
+  const folderCount = $derived($currentFiles.filter((f) => f.is_dir).length);
+
+  // A folder counts its recursive contents, which its own row does not hold.
+  let selectionSize: number | null = $state(0);
   let sizeGen = 0;
 
-  afterUpdate(() => {
-    const catalogId = $activeCatalog?.id ?? null;
-    const key =
-      selectedEntries.length > 1 && catalogId !== null
-        ? `${$catalogVersion}:${catalogId}:${selectedEntries.map((e) => e.id).join(",")}`
-        : "";
-    if (key === lastKey) return;
-    lastKey = key;
-    if (!key || catalogId === null) {
+  const catalogId = $derived($activeCatalog?.id ?? null);
+  const loadKey = $derived(
+    selectedEntries.length > 1 && catalogId !== null
+      ? `${$catalogVersion}:${catalogId}:${selectedEntries.map((e) => e.id).join(",")}`
+      : ""
+  );
+
+  $effect(() => {
+    if (loadKey && catalogId !== null) {
+      const id = catalogId;
+      untrack(() => loadSelectionSize(id, selectedEntries));
+    } else {
       selectionSize = 0;
-      return;
     }
-    loadSelectionSize(catalogId, selectedEntries);
   });
 
   async function loadSelectionSize(catalogId: number, entries: FileEntry[]) {

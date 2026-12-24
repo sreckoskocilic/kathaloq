@@ -1,4 +1,6 @@
 <script lang="ts">
+  import TreeNode from "./TreeNode.svelte";
+
   import { onMount } from "svelte";
   import { getChildren } from "../services/tauri";
   import { catalogVersion } from "../stores/catalog";
@@ -7,14 +9,18 @@
 
   import type { BreadcrumbItem } from "../types";
 
-  export let entry: FileEntry;
-  export let depth: number = 0;
-  export let selectedId: number | null = null;
-  export let onSelect: (entry: FileEntry, path: BreadcrumbItem[]) => void;
-  export let ancestors: BreadcrumbItem[] = [];
+  interface Props {
+    entry: FileEntry;
+    depth?: number;
+    selectedId?: number | null;
+    onSelect: (entry: FileEntry, path: BreadcrumbItem[]) => void;
+    ancestors?: BreadcrumbItem[];
+  }
 
-  let expanded = false;
-  let children: FileEntry[] = [];
+  let { entry, depth = 0, selectedId = null, onSelect, ancestors = [] }: Props = $props();
+
+  let expanded = $state(false);
+  let children = $state.raw<FileEntry[]>([]);
   let loaded = false;
 
   // On catalog mutation drop cached children; refetch now if expanded, else lazy.
@@ -48,7 +54,7 @@
     expanded = !expanded;
   }
 
-  $: currentPath = [...ancestors, { id: entry.id, name: entry.name }];
+  let currentPath = $derived([...ancestors, { id: entry.id, name: entry.name }]);
 
   async function handleClick() {
     onSelect(entry, currentPath);
@@ -60,11 +66,10 @@
 
 <div class="tree-node">
   <div
-    class="node-row"
-    class:selected={selectedId === entry.id}
+    class={["node-row", { selected: selectedId === entry.id }]}
     style:padding-left="{8 + depth * 14}px"
-    on:click={handleClick}
-    on:keydown={(e) => e.key === "Enter" && handleClick()}
+    onclick={handleClick}
+    onkeydown={(e) => e.key === "Enter" && handleClick()}
     role="treeitem"
     aria-selected={selectedId === entry.id}
     tabindex="0"
@@ -73,8 +78,16 @@
     data-nav-current={selectedId === entry.id ? "" : undefined}
   >
     {#if entry.is_dir}
-      <button class="toggle" on:click|stopPropagation={toggle} tabindex="-1" aria-label="Expand">
-        <svg width="8" height="8" viewBox="0 0 8 8" class:rotated={expanded}>
+      <button
+        class="toggle"
+        onclick={(e) => {
+          e.stopPropagation();
+          toggle();
+        }}
+        tabindex="-1"
+        aria-label="Expand"
+      >
+        <svg class={{ rotated: expanded }} width="8" height="8" viewBox="0 0 8 8">
           <path d="M2 1.5l3.5 2.5-3.5 2.5z" fill="currentColor" />
         </svg>
       </button>
@@ -101,13 +114,7 @@
   {#if expanded && children.length > 0}
     <div class="children" role="group">
       {#each children as child (child.id)}
-        <svelte:self
-          entry={child}
-          depth={depth + 1}
-          {selectedId}
-          {onSelect}
-          ancestors={currentPath}
-        />
+        <TreeNode entry={child} depth={depth + 1} {selectedId} {onSelect} ancestors={currentPath} />
       {/each}
     </div>
   {/if}

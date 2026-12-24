@@ -2,12 +2,16 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { notifyError } from "../stores/notify";
 
-  export let onSubmit: (path: string, name: string) => void;
-  export let onClose: () => void;
+  interface Props {
+    onSubmit: (path: string, name: string) => void;
+    onClose: () => void;
+  }
 
-  let path = "";
-  let name = "";
-  let nameIsAuto = true;
+  let { onSubmit, onClose }: Props = $props();
+
+  let path = $state("");
+  let name = $state("");
+  let nameIsAuto = $state(true);
 
   async function pickFolder() {
     try {
@@ -36,20 +40,13 @@
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} />
 
-<div class="overlay" on:click={onClose} role="presentation">
-  <div
-    class="modal"
-    on:click|stopPropagation
-    role="dialog"
-    aria-modal="true"
-    tabindex="-1"
-    on:keydown={handleKeydown}
-  >
+<div class="overlay" onclick={(e) => e.target === e.currentTarget && onClose()} role="presentation">
+  <div class="modal" role="dialog" aria-modal="true" tabindex="-1">
     <div class="modal-header">
       <h2>New Catalog</h2>
-      <button class="btn-close-x" on:click={onClose} aria-label="Close">
+      <button class="btn-close-x" onclick={onClose} aria-label="Close">
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
           <path
             d="M3 3l8 8M11 3l-8 8"
@@ -67,7 +64,7 @@
         id="catalog-name"
         type="text"
         bind:value={name}
-        on:input={() => (nameIsAuto = false)}
+        oninput={() => (nameIsAuto = false)}
         placeholder="My External Drive"
       />
     </div>
@@ -82,13 +79,13 @@
           placeholder="Select a folder..."
           readonly
         />
-        <button class="btn-browse" on:click={pickFolder}>Browse</button>
+        <button class="btn-browse" onclick={pickFolder}>Browse</button>
       </div>
     </div>
 
     <div class="actions">
-      <button class="btn-cancel" on:click={onClose}>Cancel</button>
-      <button class="btn-submit" on:click={handleSubmit} disabled={!path || !name.trim()}>
+      <button class="btn-cancel" onclick={onClose}>Cancel</button>
+      <button class="btn-submit" onclick={handleSubmit} disabled={!path || !name.trim()}>
         Start Scan
       </button>
     </div>

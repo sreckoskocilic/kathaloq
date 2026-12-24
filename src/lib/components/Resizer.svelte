@@ -2,9 +2,13 @@
   import { get } from "svelte/store";
   import { PANEL_LIMITS, panelWidths, setPanelWidth, type Panel } from "../stores/layout";
 
-  export let panel: Panel;
+  interface Props {
+    panel: Panel;
+  }
 
-  let dragging = false;
+  let { panel }: Props = $props();
+
+  let dragging = $state(false);
   let startX = 0;
   let startWidth = 0;
 
@@ -32,17 +36,16 @@
 </script>
 
 <div
-  class="resizer"
-  class:dragging
+  class={["resizer", { dragging }]}
   role="separator"
   aria-orientation="vertical"
   aria-label="Resize panel"
   title="Drag to resize, double-click to reset"
-  on:pointerdown={onPointerDown}
-  on:pointermove={onPointerMove}
-  on:pointerup={onPointerUp}
-  on:pointercancel={onPointerUp}
-  on:dblclick={() => setPanelWidth(panel, PANEL_LIMITS[panel].default)}
+  onpointerdown={onPointerDown}
+  onpointermove={onPointerMove}
+  onpointerup={onPointerUp}
+  onpointercancel={onPointerUp}
+  ondblclick={() => setPanelWidth(panel, PANEL_LIMITS[panel].default)}
 ></div>
 
 <style>

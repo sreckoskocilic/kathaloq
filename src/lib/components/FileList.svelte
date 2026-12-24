@@ -1,24 +1,39 @@
 <script lang="ts">
   import { currentFiles, isLoading, breadcrumbs } from "../stores/catalog";
   import { columns } from "../stores/settings";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ARROW_DELTA, focusItem, moveItem } from "../services/keynav";
   import { formatSize, formatDate, getFileColor } from "../services/format";
   import type { FileEntry, SortField, SortDirection } from "../types";
 
-  export let onOpen: (entry: FileEntry) => void;
-  export let onGoUp: () => void;
-  export let onRemoveEntries: (entries: FileEntry[]) => void;
-  export let onGetInfo: (entries: FileEntry[]) => void;
-  export let onSelectionChange: (entries: FileEntry[]) => void = () => {};
+  interface Props {
+    onOpen: (entry: FileEntry) => void;
+    onGoUp: () => void;
+    onRemoveEntries: (entries: FileEntry[]) => void;
+    onGetInfo: (entries: FileEntry[]) => void;
+    onSelectionChange?: (entries: FileEntry[]) => void;
+  }
 
-  let sortField: SortField = "name";
-  let sortDir: SortDirection = "asc";
-  let selectedIds: SvelteSet<number> = new SvelteSet();
+  let {
+    onOpen,
+    onGoUp,
+    onRemoveEntries,
+    onGetInfo,
+    onSelectionChange = () => {},
+  }: Props = $props();
+
+  let sortField: SortField = $state("name");
+  let sortDir: SortDirection = $state("asc");
+  const selectedIds = new SvelteSet<number>();
   let lastClickedIndex: number | null = null;
 
-  let contextMenu: { x: number; y: number } | null = null;
+  let contextMenu = $state<{ x: number; y: number } | null>(null);
+
+  function select(ids: number[]) {
+    selectedIds.clear();
+    for (const id of ids) selectedIds.add(id);
+  }
 
   function toggleSort(field: SortField) {
     if (sortField === field) {
@@ -31,39 +46,9 @@
     lastClickedIndex = null;
   }
 
-  $: visibleCols = $columns.filter((c) => c.visible);
-
-  $: sortedFiles = [...$currentFiles].sort((a, b) => {
-    if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
-
-    let cmp = 0;
-    switch (sortField) {
-      case "name":
-        cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
-        break;
-      case "size":
-        cmp = a.size - b.size;
-        break;
-      case "modified":
-        cmp = (a.modified ?? 0) - (b.modified ?? 0);
-        break;
-      case "extension":
-        cmp = (a.extension ?? "").localeCompare(b.extension ?? "");
-        break;
-    }
-    return sortDir === "asc" ? cmp : -cmp;
-  });
-
-  $: if ($currentFiles) {
-    selectedIds = new SvelteSet();
-    lastClickedIndex = null;
-    contextMenu = null;
-    notifySelection();
-  }
-
   onMount(() => currentFiles.subscribe(() => restoreFocus()));
 
-  let listBody: HTMLElement | undefined;
+  let listBody: HTMLElement | undefined = $state();
   let pendingFocus: { id: number | null } | null = null;
 
   async function restoreFocus() {
@@ -81,7 +66,7 @@
   }
 
   function selectOnly(index: number) {
-    selectedIds = new SvelteSet([sortedFiles[index].id]);
+    select([sortedFiles[index].id]);
     lastClickedIndex = index;
     notifySelection();
   }
@@ -102,11 +87,6 @@
     onSelectionChange(selected);
   }
 
-  function getSortIndicator(field: string): string {
-    if (sortField !== field) return "";
-    return sortDir === "asc" ? " ▲" : " ▼";
-  }
-
   function handleRowClick(e: MouseEvent, entry: FileEntry, index: number) {
     if (e.metaKey || e.ctrlKey) {
       if (selectedIds.has(entry.id)) {
@@ -122,7 +102,7 @@
         selectedIds.add(sortedFiles[i].id);
       }
     } else {
-      selectedIds = new SvelteSet([entry.id]);
+      select([entry.id]);
       lastClickedIndex = index;
     }
     notifySelection();
@@ -156,14 +136,14 @@
       const j = next.dataset.index === undefined ? null : Number(next.dataset.index);
       if (j === null) {
         if (!e.shiftKey) {
-          selectedIds = new SvelteSet();
+          select([]);
           lastClickedIndex = null;
           notifySelection();
         }
       } else if (e.shiftKey && lastClickedIndex !== null) {
         const start = Math.min(lastClickedIndex, j);
         const end = Math.max(lastClickedIndex, j);
-        selectedIds = new SvelteSet(sortedFiles.slice(start, end + 1).map((f) => f.id));
+        select(sortedFiles.slice(start, end + 1).map((f) => f.id));
         notifySelection();
       } else {
         selectOnly(j);
@@ -177,7 +157,7 @@
     e.preventDefault();
     e.stopPropagation();
     if (!selectedIds.has(entry.id)) {
-      selectedIds = new SvelteSet([entry.id]);
+      select([entry.id]);
       lastClickedIndex = index;
       notifySelection();
     }
@@ -211,7 +191,7 @@
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       if (sortedFiles.length === 0) return;
       e.preventDefault();
-      selectedIds = new SvelteSet(sortedFiles.map((f) => f.id));
+      select(sortedFiles.map((f) => f.id));
       lastClickedIndex = sortedFiles.length - 1;
       notifySelection();
     }
@@ -220,7 +200,7 @@
   function handleListClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
     if (target.closest(".row")) return;
-    selectedIds = new SvelteSet();
+    select([]);
     lastClickedIndex = null;
     notifySelection();
   }
@@ -237,6 +217,38 @@
         return "";
     }
   }
+  let visibleCols = $derived($columns.filter((c) => c.visible));
+  let sortedFiles = $derived(
+    [...$currentFiles].sort((a, b) => {
+      if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+
+      let cmp = 0;
+      switch (sortField) {
+        case "name":
+          cmp = a.name.localeCompare(b.name, undefined, { numeric: true });
+          break;
+        case "size":
+          cmp = a.size - b.size;
+          break;
+        case "modified":
+          cmp = (a.modified ?? 0) - (b.modified ?? 0);
+          break;
+        case "extension":
+          cmp = (a.extension ?? "").localeCompare(b.extension ?? "");
+          break;
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    })
+  );
+  $effect.pre(() => {
+    void $currentFiles;
+    untrack(() => {
+      select([]);
+      lastClickedIndex = null;
+      contextMenu = null;
+      notifySelection();
+    });
+  });
 </script>
 
 <div class="file-list-container" data-nav-section="files">
@@ -270,7 +282,7 @@
             class="header-col col-{col.id}"
             style:width={col.width !== "flex" ? col.width : undefined}
             style:flex={col.width === "flex" ? "1" : undefined}
-            on:click={() => toggleSort(col.id as SortField)}
+            onclick={() => toggleSort(col.id as SortField)}
           >
             <span class="header-label">{col.label}</span>
             {#if sortField === col.id}
@@ -280,12 +292,12 @@
         {/each}
       </div>
 
-      <div class="list-body" bind:this={listBody} on:click={handleListClick} role="presentation">
+      <div class="list-body" bind:this={listBody} onclick={handleListClick} role="presentation">
         {#if $breadcrumbs.length > 0}
           <div
             class="row row-up"
-            on:dblclick={goUpWithFocus}
-            on:keydown={handleListKeydown}
+            ondblclick={goUpWithFocus}
+            onkeydown={handleListKeydown}
             role="row"
             tabindex="0"
             data-nav-item
@@ -313,13 +325,11 @@
 
         {#each sortedFiles as entry, i (entry.id)}
           <div
-            class="row"
-            class:alt={i % 2 === 1}
-            class:selected={selectedIds.has(entry.id)}
-            on:click={(e) => handleRowClick(e, entry, i)}
-            on:dblclick={() => handleDblClick(entry)}
-            on:contextmenu={(e) => handleContextMenu(e, entry, i)}
-            on:keydown={handleListKeydown}
+            class={["row", { alt: i % 2 === 1, selected: selectedIds.has(entry.id) }]}
+            onclick={(e) => handleRowClick(e, entry, i)}
+            ondblclick={() => handleDblClick(entry)}
+            oncontextmenu={(e) => handleContextMenu(e, entry, i)}
+            onkeydown={handleListKeydown}
             role="row"
             tabindex="0"
             data-nav-item
@@ -352,7 +362,7 @@
                       </svg>
                     {/if}
                   </span>
-                  <span class="file-name" class:is-dir={entry.is_dir}>{entry.name}</span>
+                  <span class={["file-name", { "is-dir": entry.is_dir }]}>{entry.name}</span>
                 </div>
               {:else}
                 <div class="cell col-{col.id}" style:width={col.width}>
@@ -368,13 +378,13 @@
 </div>
 
 <svelte:window
-  on:click={() => {
+  onclick={() => {
     if (contextMenu) closeContextMenu();
   }}
-  on:contextmenu={() => {
+  oncontextmenu={() => {
     if (contextMenu) closeContextMenu();
   }}
-  on:keydown={handleWindowKeydown}
+  onkeydown={handleWindowKeydown}
 />
 
 {#if contextMenu}
@@ -382,12 +392,12 @@
     class="context-menu"
     style:left="{contextMenu.x}px"
     style:top="{contextMenu.y}px"
-    on:click|stopPropagation
-    on:keydown|stopPropagation
+    onclick={(e) => e.stopPropagation()}
+    onkeydown={(e) => e.stopPropagation()}
     role="menu"
     tabindex="-1"
   >
-    <button class="menu-item" on:click={handleGetInfo} role="menuitem">
+    <button class="menu-item" onclick={handleGetInfo} role="menuitem">
       <svg
         width="14"
         height="14"
@@ -403,7 +413,7 @@
       Properties
     </button>
     <div class="menu-sep"></div>
-    <button class="menu-item danger" on:click={handleRemoveSelected} role="menuitem">
+    <button class="menu-item danger" onclick={handleRemoveSelected} role="menuitem">
       <svg
         width="14"
         height="14"
