@@ -78,7 +78,7 @@ struct ProbeStream {
 fn frame_rate(rate: Option<&str>) -> Option<f64> {
     let (num, den) = rate?.split_once('/')?;
     let (num, den): (f64, f64) = (num.parse().ok()?, den.parse().ok()?);
-    (num > 0.0 && den > 0.0).then(|| num / den)
+    (num > 0.0 && den > 0.0).then_some(num / den)
 }
 
 fn leading_number(value: &str) -> Option<u32> {
